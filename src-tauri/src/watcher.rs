@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::search::SearchIndexState;
 
 // [ID 3.9] 단일 루트당 감시할 1단계 하위 폴더 상한 -> C:\ 같은 거대 경로에서 OS 감시 핸들 고갈 방지
 const MAX_WATCHED_SUBDIRS: usize = 80;
@@ -55,6 +57,9 @@ impl DirWatcherState {
                     .unwrap_or_default();
 
                 if !roots.is_empty() {
+                    if let Some(search_idx) = app.try_state::<SearchIndexState>() {
+                        search_idx.invalidate_roots(&roots);
+                    }
                     let _ = app.emit("fs-changed", FsChangedPayload { watched_roots: roots });
                 }
             }

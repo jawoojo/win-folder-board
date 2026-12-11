@@ -60,6 +60,7 @@
 2. **`scrollbar-width: thin` + `::-webkit-scrollbar` 혼용 금지**: Chromium 121+에서 `::-webkit-scrollbar` 커스텀이 무력화된다.
 3. **한글 IME 안전 가드**: 단축키는 물리 키코드(`e.code`) 기반으로 처리하고, `Enter`/`Esc` 등에서 `!e.isComposing` 및 `INPUT`/`TEXTAREA` 포커스 양보를 지킨다.
 4. **Windows 원자적 파일 저장**: `state.json` 덮어쓰기 시 Windows에서는 기존 파일이 있으면 `fs::rename`이 실패할 수 있으므로 `#[cfg(target_os = "windows")]` 분기를 유지한다.
+5. **Tauri v2 `dragDropEnabled: false` 필수 유지**: `src-tauri/tauri.conf.json`에서 창 기본값 `dragDropEnabled: true`를 끄지 않으면 Tauri 네이티브 드롭 핸들러가 내부 HTML5 `dragover`/`drop` 이벤트를 가로채 초록 `+` 커서가 뜨고 드래그 이동·카드 순서 변경이 무력화된다.
 
 ---
 

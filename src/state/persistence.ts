@@ -3,7 +3,7 @@ import {
   loadPersistedStateRaw,
   savePersistedStateRaw,
 } from "../services/ipc";
-import type { CardSizeConfig, HighlightColor, PersistedState } from "../types";
+import type { CardSizeConfig, HighlightColor, PathRemap, PersistedState } from "../types";
 import type { AppState, UndoSnapshot } from "./store";
 import { DEFAULT_COLUMN_WIDTH, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, ROOT_FILES_ORDER_KEY } from "./store";
 
@@ -149,8 +149,12 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
   }
 }
 
-// [ID 6.4] 변경 직전 메타데이터 스냅샷을 통합 Undo 스택에 기록
-export function pushUndoSnapshot(state: AppState, label: string): void {
+// [ID 6.4] 변경 직전 메타데이터 스냅샷을 통합 Undo 스택에 기록 (파일 이동 역매핑 선택 포함)
+export function pushUndoSnapshot(
+  state: AppState,
+  label: string,
+  revertMoves?: Array<{ currentPath: string; originalParent: string }>,
+): void {
   const snap: UndoSnapshot = {
     label,
     folderOrder: cloneRecord(mapToRecord(state.folderOrder)),
@@ -158,6 +162,7 @@ export function pushUndoSnapshot(state: AppState, label: string): void {
     pinnedItems: cloneRecord(mapToRecord(state.pinnedItems)),
     highlights: cloneRecord(mapToRecord(state.highlights)),
     boldItems: Array.from(state.boldItems),
+    revertMoves,
   };
   state.undoStack.push(snap);
   if (state.undoStack.length > MAX_UNDO_DEPTH) {
@@ -165,8 +170,8 @@ export function pushUndoSnapshot(state: AppState, label: string): void {
   }
 }
 
-// [ID 6.4] 통합 Ctrl+Z 실행 취소 복원 -> 복원된 작업명을 반환
-export function popUndoSnapshot(state: AppState): string | null {
+// [ID 6.4] 통합 Ctrl+Z 실행 취소 복원 -> 복원된 스냅샷(파일 역이동 정보 포함) 반환
+export function popUndoSnapshot(state: AppState): UndoSnapshot | null {
   const snap = state.undoStack.pop();
   if (!snap) return null;
 
@@ -177,7 +182,70 @@ export function popUndoSnapshot(state: AppState): string | null {
   state.boldItems = new Set<string>(snap.boldItems);
 
   scheduleSave(state);
-  return snap.label;
+  return snap;
+}
+
+// [ID 6.5] 파일·폴더 이름 변경·이동 시 하위 경로까지 핀/형광펜/굵게/카드 메타데이터 전역 자동 추적
+export function remapMetadataPaths(state: AppState, remaps: PathRemap[]): void {
+  if (remaps.length === 0) return;
+
+  const rewritePath = (p: string): string => {
+    for (const { oldPath, newPath } of remaps) {
+      if (p === oldPath) return newPath;
+      if (p.startsWith(`${oldPath}/`) || p.startsWith(`${oldPath}\\`)) {
+        return `${newPath}${p.slice(oldPath.length)}`;
+      }
+    }
+    return p;
+  };
+
+  const nextHighlights = new Map<string, HighlightColor>();
+  for (const [k, v] of state.highlights.entries()) {
+    nextHighlights.set(rewritePath(k), v);
+  }
+  state.highlights = nextHighlights;
+
+  const nextBold = new Set<string>();
+  for (const k of state.boldItems) {
+    nextBold.add(rewritePath(k));
+  }
+  state.boldItems = nextBold;
+
+  const nextCardSizes = new Map<string, CardSizeConfig>();
+  for (const [k, v] of state.cardSizes.entries()) {
+    nextCardSizes.set(rewritePath(k), v);
+  }
+  state.cardSizes = nextCardSizes;
+
+  const nextCollapsed = new Set<string>();
+  for (const k of state.collapsedCards) {
+    nextCollapsed.add(rewritePath(k));
+  }
+  state.collapsedCards = nextCollapsed;
+
+  const nextPinned = new Map<string, string[]>();
+  for (const [parent, items] of state.pinnedItems.entries()) {
+    const newParent = rewritePath(parent);
+    const updatedItems = items.map(rewritePath);
+    // 파일이 다른 폴더로 이동한 경우 원래 부모의 핀 목록에서는 제거하고 새 부모와 일치하는 항목만 유지
+    const kept = updatedItems.filter((itemPath) => {
+      const idx = Math.max(itemPath.lastIndexOf("/"), itemPath.lastIndexOf("\\"));
+      const actualParent = idx > 0 ? itemPath.slice(0, idx) : "";
+      return actualParent === newParent;
+    });
+    if (kept.length > 0) {
+      nextPinned.set(newParent, kept);
+    }
+  }
+  state.pinnedItems = nextPinned;
+
+  const nextOrder = new Map<string, string[]>();
+  for (const [root, list] of state.folderOrder.entries()) {
+    nextOrder.set(rewritePath(root), list.map(rewritePath));
+  }
+  state.folderOrder = nextOrder;
+
+  scheduleSave(state);
 }
 
 // [ID 7.2] 14일 유예 기간 기반 Mark-and-Sweep 고아 경로 자동 정리 (일 1회 유휴 시점 실행)

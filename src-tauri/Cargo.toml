@@ -23,6 +23,8 @@ serde_json = "1"
 dirs = "6"
 # [ID 3.9] 실시간 폴더 감시 (Windows: ReadDirectoryChangesW / macOS: FSEvents 자동 추상화)
 notify = "7"
+# [ID 6.5] OS 기본 휴지통 안전 삭제 (Windows/macOS 공용, 영구 삭제 방지)
+trash = "5"
 
 # [ID 2.1] Windows 전용 Win32 API 의존성 격리 -> Mac 빌드 속도 유지 + Windows 네이티브 기능(아이콘·드래그·우클릭·휴지통) 대비
 [target.'cfg(windows)'.dependencies]

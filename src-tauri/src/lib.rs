@@ -1,6 +1,8 @@
 mod commands;
+mod fs_ops;
 mod models;
 mod platform;
+mod search;
 mod storage;
 mod watcher;
 
@@ -87,7 +89,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
-            // [ID 3.9] 실시간 디렉토리 감시 상태 등록 -> 창 생명주기 내내 재사용
+            // [ID 3.9 / 5.4] 실시간 감시 & 보드 내 검색 인덱스 상태 등록
+            app.manage(search::SearchIndexState::new());
             app.manage(watcher::DirWatcherState::new(app.handle().clone()));
             setup_tray(app)?;
             setup_default_hotkey(app);
@@ -113,6 +116,13 @@ pub fn run() {
             commands::load_persisted_state,
             commands::save_persisted_state,
             commands::find_missing_paths,
+            commands::search_in_board,
+            commands::create_new_file,
+            commands::create_new_folder,
+            commands::rename_entry,
+            commands::move_entries,
+            commands::copy_entries,
+            commands::trash_entries,
         ])
         .run(tauri::generate_context!())
         .expect("Win Folder Board 실행 중 오류가 발생했습니다");

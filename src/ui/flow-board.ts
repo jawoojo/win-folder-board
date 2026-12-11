@@ -20,14 +20,21 @@ import { createIcon, getEntryIconName } from "./icons";
 const FLOW_COLUMN_GAP = 12;
 const PANE_PADDING_LEFT = 14;
 // [ID 4.1.3] 가상 윈도우 휠 누적 임계치(px) & 1회 이벤트 최대 이동 행 상한
-// -> Mac 트랙패드 미세 deltaY 폭주 및 Windows 120px 노치 과속(4칸 점프)을 동시에 방어해 1~2칸씩 정밀 스크롤
 const CARD_WHEEL_STEP_PX = 50;
 const CARD_WHEEL_MAX_ROWS_PER_EVENT = 2;
 const CARD_WHEEL_RESET_MS = 180;
 
-// [ID 4.1.3] 카드별 픽셀 누적기 및 유휴 리셋 타이머
 const cardWheelAccum = new Map<string, number>();
 const cardWheelTimers = new Map<string, number>();
+
+export interface ContextMenuTarget {
+  kind: "row" | "card" | "empty";
+  tabId: string;
+  cardPath: string;
+  parentPath: string;
+  entry?: FsEntry;
+  card?: FolderCard;
+}
 
 export interface FlowBoardCallbacks {
   onFocusPane: (tabId: string) => void;
@@ -37,16 +44,20 @@ export interface FlowBoardCallbacks {
   onToggleSubfolder: (folderPath: string) => void;
   onInspectEntry: (entry: FsEntry | null) => void;
   onFocusCardItem: (tabId: string, cardPath: string, itemPath: string | null) => void;
+  onSelectRowClick: (
+    tabId: string,
+    cardPath: string,
+    entry: FsEntry,
+    flatRows: FlatCardRow[],
+    modifiers: { ctrl: boolean; shift: boolean },
+  ) => void;
   onUpdateCardSize: (cardPath: string, config: CardSizeConfig) => void;
   onColumnWidthChange: (width: number) => void;
-  onReorderFolderCard: (rootPath: string, fromCardPath: string, toCardPath: string) => void;
   onTogglePinItem: (parentPath: string, itemPath: string) => void;
-  onReorderPinnedItem: (parentPath: string, fromItemPath: string, toItemPath: string) => void;
+  onCommitInlineRename: (oldPath: string, newName: string) => void;
+  onCancelInlineRename: () => void;
+  onContextMenu: (e: MouseEvent, target: ContextMenuTarget) => void;
 }
-
-// [ID 6.1] 내부 드래그 종류 식별용 인메모리 페이로드 (HTML5 dataTransfer 보안 제약 회피)
-let activeCardDrag: { rootPath: string; orderKey: string } | null = null;
-let activePinnedDrag: { parentPath: string; itemPath: string } | null = null;
 
 // [ID 4.1.2] 프리셋별 표시 행 한도 계산 (대=1열 꽉참, ∞=무제한)
 export function computeCardRowLimit(cfg: CardSizeConfig, paneHeight: number): number {
@@ -66,7 +77,6 @@ export function computeCardRowLimit(cfg: CardSizeConfig, paneHeight: number): nu
   }
 }
 
-// [ID 4.1.5] 실제 카드 요소들만의 최우측 콘텐츠 좌표 측정 (임시 우측 여백 앵커 제외 -> 팬텀 리사이저 방지)
 function measureActualCardsRightEdge(pane: HTMLElement): number {
   const paneRect = pane.getBoundingClientRect();
   let maxRight = PANE_PADDING_LEFT;
@@ -79,7 +89,6 @@ function measureActualCardsRightEdge(pane: HTMLElement): number {
 }
 
 // [ID 4.1.5] 오른쪽 끝 폴더 접기 시 브라우저 scrollLeft 강제 클램핑(화면 점프) 방어용 동적 우측 여백 적용
-// -> 사용자가 왼쪽으로 가로 스크롤하면 여백이 자연스럽게 0으로 회수됨
 function restoreScrollWithTrailingSlack(
   pane: HTMLElement,
   savedScrollLeft: number,
@@ -124,7 +133,6 @@ function restoreScrollWithTrailingSlack(
 
 // [ID 4.1] Flow 단일 2D 보드 렌더러 (순수 좌우 가로 스크롤 + 다단 연속 이어짐 + 가상 윈도우 스크롤)
 export function renderBoardPanes(container: HTMLElement, state: AppState, cb: FlowBoardCallbacks): void {
-  // [ID 4.1.1 / 4.1.5] 리렌더 시 기존 패인 가로 스크롤 위치와 루트 경로 보존 -> 접기/펼치기·실시간 감시 시 화면 점프 차단
   const prevPaneState = new Map<string, { scrollLeft: number; rootPath: string }>();
   container.querySelectorAll<HTMLElement>(".wfb-pane[data-tab-id]").forEach((el) => {
     const id = el.dataset.tabId;
@@ -180,6 +188,18 @@ function renderSinglePane(
     if (!isPrimary) cb.onFocusPane(tab.id);
   });
 
+  // [ID 6.3] 빈 캔버스 우클릭 메뉴 -> 현재 루트에 새 파일/새 폴더 생성 지원
+  pane.addEventListener("contextmenu", (e) => {
+    if ((e.target as HTMLElement | null)?.closest(".wfb-card")) return;
+    e.preventDefault();
+    cb.onContextMenu(e, {
+      kind: "empty",
+      tabId: tab.id,
+      cardPath: tab.rootPath,
+      parentPath: tab.rootPath,
+    });
+  });
+
   // [ID 4.1.3] Flow 휠 라우팅 (픽셀 누적기 + 노치 클램프로 1~2칸 정밀 스크롤)
   pane.addEventListener(
     "wheel",
@@ -217,7 +237,6 @@ function renderSinglePane(
             const curOffset = Math.max(0, Math.min(maxOffset, state.cardWindowOffsets.get(winKey) ?? 0));
 
             let accum = (cardWheelAccum.get(winKey) ?? 0) + normDelta;
-            // 최상단·최하단 경계에서는 잔여 누적값을 즉시 0으로 비워 역방향 데드존 제거
             if ((curOffset <= 0 && accum < 0) || (curOffset >= maxOffset && accum > 0)) {
               accum = 0;
             }
@@ -242,7 +261,6 @@ function renderSinglePane(
               -CARD_WHEEL_MAX_ROWS_PER_EVENT,
               Math.min(CARD_WHEEL_MAX_ROWS_PER_EVENT, rawSteps),
             );
-            // 노치 클램프가 걸린 경우 잔여 누적분을 비워 다음 틱에서 밀리지 않게 제어
             const nextAccum = clampedSteps === rawSteps ? accum - rawSteps * CARD_WHEEL_STEP_PX : 0;
             cardWheelAccum.set(winKey, nextAccum);
             scrollCardWindowInPlace(windowedCard, card, tab, activePaneHeight, clampedSteps, state, cb);
@@ -289,7 +307,7 @@ function renderSinglePane(
 
   const orderedCards = getOrderedCards(state, snapshot.rootPath, snapshot.cards);
   orderedCards.forEach((card, index) => {
-    flow.appendChild(renderCard(card, index, snapshot.rootPath, paneHeight, tab, state, cb));
+    flow.appendChild(renderCard(card, index, paneHeight, tab, state, cb));
   });
 
   pane.appendChild(flow);
@@ -301,7 +319,7 @@ function renderSinglePane(
   return pane;
 }
 
-// [ID 4.1.1] 열 경계선마다 투명 리사이즈 바 오버레이 배치 -> 카드가 다단 분할되어도 깨지지 않음
+// [ID 4.1.1] 열 경계선마다 투명 리사이즈 바 오버레이 배치
 function rebuildColumnResizers(
   pane: HTMLElement,
   panesContainer: HTMLElement,
@@ -314,7 +332,6 @@ function rebuildColumnResizers(
 
   const colW = state.columnWidth;
   const pitch = colW + FLOW_COLUMN_GAP;
-  // [ID 4.1.5] 임시 우측 여백(.wfb-tail-slack)을 제외한 실제 카드 점유 폭으로만 열 리사이저 계산
   const totalWidth = measureActualCardsRightEdge(pane);
   const colCount = Math.max(1, Math.min(40, Math.ceil((totalWidth - PANE_PADDING_LEFT) / pitch)));
 
@@ -348,7 +365,6 @@ function rebuildColumnResizers(
         );
         state.columnWidth = next;
         panesContainer.style.setProperty("--flow-col-width", `${next}px`);
-        // 드래그 중 경계 바도 실시간 추적
         overlay.querySelectorAll<HTMLElement>(".wfb-col-resizer").forEach((b, idx) => {
           b.style.left = `${Math.round(PANE_PADDING_LEFT + idx * (next + FLOW_COLUMN_GAP) + next)}px`;
         });
@@ -403,10 +419,66 @@ export function scrollCardWindowInPlace(
   return true;
 }
 
+// [ID 6.5] 인라인 이름 바꾸기 입력창 빌더 (확장자 제외 파일명 자동 선택)
+function createInlineRenameInput(
+  oldPath: string,
+  currentName: string,
+  isDir: boolean,
+  cb: FlowBoardCallbacks,
+): HTMLInputElement {
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "wfb-inline-rename";
+  input.value = currentName;
+  let settled = false;
+
+  const commit = () => {
+    if (settled) return;
+    settled = true;
+    const next = input.value.trim();
+    if (!next || next === currentName) {
+      cb.onCancelInlineRename();
+    } else {
+      cb.onCommitInlineRename(oldPath, next);
+    }
+  };
+
+  const cancel = () => {
+    if (settled) return;
+    settled = true;
+    cb.onCancelInlineRename();
+  };
+
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("dblclick", (e) => e.stopPropagation());
+  input.addEventListener("pointerdown", (e) => e.stopPropagation());
+  input.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.code === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      commit();
+    } else if (e.code === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+    }
+  });
+  input.addEventListener("blur", commit);
+
+  requestAnimationFrame(() => {
+    input.focus();
+    const dot = !isDir ? currentName.lastIndexOf(".") : -1;
+    if (dot > 0) input.setSelectionRange(0, dot);
+    else input.select();
+  });
+
+  return input;
+}
+
 function renderCard(
   card: FolderCard,
   cardIndex: number,
-  rootPath: string,
   paneHeight: number,
   tab: TabState,
   state: AppState,
@@ -420,6 +492,7 @@ function renderCard(
   const cardBold = state.boldItems.has(card.path);
   const orderKey = getCardOrderKey(card);
   const isRootMoved = card.isRootFiles && cardIndex > 0;
+  const isCarryTarget = state.carry?.targetCardPath === card.path;
 
   const flatRows = isCollapsed ? [] : flattenCardRows(state, card);
   const limit = computeCardRowLimit(sizeCfg, paneHeight);
@@ -435,7 +508,7 @@ function renderCard(
   section.className =
     `wfb-card${isFocused ? " is-focused" : ""}${card.isRootFiles ? " is-root-card" : ""}` +
     `${isRootMoved ? " is-root-moved" : ""}${isCollapsed ? " is-collapsed" : ""}` +
-    `${sizeCfg.locked ? " is-height-locked" : ""}`;
+    `${sizeCfg.locked ? " is-height-locked" : ""}${isCarryTarget ? " is-carry-target" : ""}`;
   section.dataset.cardPath = card.path;
   section.dataset.orderKey = orderKey;
   section.dataset.cardName = card.name;
@@ -443,47 +516,22 @@ function renderCard(
   section.dataset.isRootFiles = card.isRootFiles ? "1" : "0";
   section.dataset.windowed = isWindowed ? "true" : "false";
 
-  // [ID 6.1 / 6.1.1] 모든 카드(직속 카드 포함)가 드래그 순서 변경 드롭 대상이 됨
-  section.addEventListener("dragover", (e) => {
-    if (!activeCardDrag || activeCardDrag.rootPath !== rootPath || activeCardDrag.orderKey === orderKey) {
-      return;
-    }
+  // [ID 6.3] 카드 빈 영역/헤더 우클릭 컨텍스트 메뉴
+  section.addEventListener("contextmenu", (e) => {
+    if ((e.target as HTMLElement | null)?.closest(".wfb-row")) return;
     e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-    section.classList.add("is-drag-over-card");
-  });
-  section.addEventListener("dragleave", () => {
-    section.classList.remove("is-drag-over-card");
-  });
-  section.addEventListener("drop", (e) => {
-    section.classList.remove("is-drag-over-card");
-    if (!activeCardDrag || activeCardDrag.rootPath !== rootPath || activeCardDrag.orderKey === orderKey) {
-      return;
-    }
-    e.preventDefault();
-    const fromKey = activeCardDrag.orderKey;
-    activeCardDrag = null;
-    cb.onReorderFolderCard(rootPath, fromKey, orderKey);
-  });
-
-  const bindCardDragSource = (handleEl: HTMLElement) => {
-    handleEl.draggable = true;
-    handleEl.addEventListener("dragstart", (e) => {
-      activeCardDrag = { rootPath, orderKey };
-      section.classList.add("is-dragging");
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", orderKey);
-      }
+    e.stopPropagation();
+    cb.onFocusCardItem(tab.id, card.path, null);
+    cb.onContextMenu(e, {
+      kind: "card",
+      tabId: tab.id,
+      cardPath: card.path,
+      parentPath: card.path,
+      card,
     });
-    handleEl.addEventListener("dragend", () => {
-      activeCardDrag = null;
-      section.classList.remove("is-dragging");
-    });
-  };
+  });
 
   if (card.isRootFiles && !isRootMoved) {
-    // [ID 6.1.1] 0번 위치 직속 카드: 평소 무헤더 유지 + 상단 투명 호버 드래그 손잡이로 자유 이동
     const hoverZone = document.createElement("div");
     hoverZone.className = "wfb-root-hover-zone";
 
@@ -491,15 +539,12 @@ function renderCard(
     grip.className = "wfb-root-hover-grip";
     grip.title = "드래그 또는 Shift+←/→로 직속 파일 카드 순서 변경";
     grip.appendChild(createIcon("grip-horizontal", 12));
-    bindCardDragSource(grip);
     hoverZone.appendChild(grip);
     section.appendChild(hoverZone);
   } else if (card.isRootFiles && isRootMoved) {
-    // [ID 6.1.1] 0번 이외로 이동된 직속 카드: 타 폴더와 구분되도록 은은한 미니 헤더 표시
     const header = document.createElement("div");
     header.className = `wfb-card-header is-root-moved-header${isHeaderFocused ? " is-focused" : ""}`;
     header.dataset.cardPath = card.path;
-    bindCardDragSource(header);
     header.addEventListener("click", () => {
       cb.onFocusCardItem(tab.id, card.path, null);
       cb.onToggleCardCollapse(card.path);
@@ -536,8 +581,9 @@ function renderCard(
     const header = document.createElement("div");
     header.className = `wfb-card-header${isHeaderFocused ? " is-focused" : ""}`;
     header.dataset.cardPath = card.path;
-    bindCardDragSource(header);
+    const isRenamingCard = state.renamingPath === card.path;
     header.addEventListener("click", () => {
+      if (isRenamingCard) return;
       cb.onFocusCardItem(tab.id, card.path, null);
       cb.onToggleCardCollapse(card.path);
     });
@@ -545,15 +591,19 @@ function renderCard(
     header.appendChild(createIcon(isCollapsed ? "chevron-right" : "chevron-down", 13, "wfb-chevron"));
     header.appendChild(createIcon("folder", 14, "wfb-card-folder-icon"));
 
-    const titleWrap = document.createElement("span");
-    titleWrap.className = "wfb-card-title";
-    titleWrap.title = card.path;
+    if (isRenamingCard) {
+      header.appendChild(createInlineRenameInput(card.path, card.name, true, cb));
+    } else {
+      const titleWrap = document.createElement("span");
+      titleWrap.className = "wfb-card-title";
+      titleWrap.title = card.path;
 
-    const titleText = document.createElement("span");
-    titleText.className = `wfb-name-text${cardHl ? ` hl-${cardHl}` : ""}${cardBold ? " is-bold" : ""}`;
-    titleText.textContent = card.name;
-    titleWrap.appendChild(titleText);
-    header.appendChild(titleWrap);
+      const titleText = document.createElement("span");
+      titleText.className = `wfb-name-text${cardHl ? ` hl-${cardHl}` : ""}${cardBold ? " is-bold" : ""}`;
+      titleText.textContent = card.name;
+      titleWrap.appendChild(titleText);
+      header.appendChild(titleWrap);
+    }
 
     if (sizeCfg.locked) {
       const lockBadge = createIcon("lock", 11, "wfb-card-lock-badge");
@@ -609,7 +659,6 @@ function renderCard(
   return section;
 }
 
-// [ID 4.1.2 / 4.1.3] 가상 윈도우 슬라이스 + 높이 강제 고정 투명 스페이서 렌더링
 function populateCardBody(
   bodyEl: HTMLElement,
   flatRows: FlatCardRow[],
@@ -632,11 +681,10 @@ function populateCardBody(
     bodyEl.appendChild(emptyRow);
   } else {
     for (const item of visibleRows) {
-      bodyEl.appendChild(createEntryRow(item, cardPath, tab, state, cb));
+      bodyEl.appendChild(createEntryRow(item, flatRows, cardPath, tab, state, cb));
     }
   }
 
-  // [ID 4.1.2] 높이 강제 고정(Lock) -> 파일이 0~3개뿐이어도 남은 줄만큼 26px 투명 스페이서를 채워 다단 이어짐 보존
   if (sizeCfg.locked && Number.isFinite(limit)) {
     const renderedCount = Math.max(1, visibleRows.length);
     const padRows = Math.max(0, limit - renderedCount);
@@ -648,7 +696,6 @@ function populateCardBody(
   }
 }
 
-// [ID 4.1.2] 평소 숨겨진 하단 호버 존 -> 0개 빈 폴더에서도 프리셋(소/중/대/∞), 높이 강제 고정(🔒), ↕ 드래그 조절 제공
 function renderCardFooter(
   card: FolderCard,
   flatRows: FlatCardRow[],
@@ -693,7 +740,7 @@ function renderCardFooter(
   lockBtn.className = `wfb-preset-btn wfb-lock-btn${sizeCfg.locked ? " is-active" : ""}`;
   lockBtn.appendChild(createIcon(sizeCfg.locked ? "lock" : "unlock", 11));
   const lockText = document.createElement("span");
-  lockText.textContent = sizeCfg.locked ? "고정" : "고정";
+  lockText.textContent = "고정";
   lockBtn.appendChild(lockText);
   lockBtn.title = "카드 높이 강제 고정 (파일이 적어도 지정 높이를 유지)";
   lockBtn.addEventListener("click", (e) => {
@@ -710,7 +757,6 @@ function renderCardFooter(
 
   footer.appendChild(group);
 
-  // [ID 4.1.2] ↕ 상하 드래그 높이 조절 핸들 (2~200줄, 다단 이어짐과 완벽 호환)
   const dragHandle = document.createElement("button");
   dragHandle.type = "button";
   dragHandle.className = "wfb-height-drag";
@@ -762,6 +808,7 @@ function renderCardFooter(
 
 function createEntryRow(
   flatRow: FlatCardRow,
+  allCardRows: FlatCardRow[],
   cardPath: string,
   tab: TabState,
   state: AppState,
@@ -770,21 +817,28 @@ function createEntryRow(
   const { entry, depth, parentPath } = flatRow;
   const row = document.createElement("div");
   const isItemFocused = tab.focusedCardPath === cardPath && tab.focusedItemPath === entry.path;
+  const isSelected = state.selectedPaths.has(entry.path);
+  const isCut = state.clipboard?.mode === "cut" && state.clipboard.paths.includes(entry.path);
   const isExpanded = entry.isDir && state.expandedSubfolders.has(entry.path);
   const pinned = isItemPinned(state, parentPath, entry.path);
   const hl = state.highlights.get(entry.path);
   const bold = state.boldItems.has(entry.path);
+  const isRenaming = state.renamingPath === entry.path;
 
-  row.className = `wfb-row${entry.isDir ? " is-dir" : ""}${isItemFocused ? " is-focused" : ""}${pinned ? " is-pinned" : ""}${depth > 0 ? " has-tree-guides" : ""}`;
+  row.className =
+    `wfb-row${entry.isDir ? " is-dir" : ""}${isItemFocused ? " is-focused" : ""}` +
+    `${isSelected ? " is-selected" : ""}${isCut ? " is-cut" : ""}` +
+    `${pinned ? " is-pinned" : ""}${depth > 0 ? " has-tree-guides" : ""}`;
   row.dataset.cardPath = cardPath;
   row.dataset.parentPath = parentPath;
   row.dataset.itemPath = entry.path;
   row.dataset.itemName = entry.name;
   row.dataset.isDir = entry.isDir ? "1" : "0";
+  row.dataset.depth = String(depth);
   row.style.paddingLeft = `${8 + depth * 14}px`;
   row.title = entry.name;
 
-  // [ID 4.1.4] 2단계 이상 하위 폴더 세로 계층선 오버레이 (호버·포커스 시 부드럽게 노출)
+  // [ID 4.1.4] 2단계 이상 하위 폴더 세로 계층선 오버레이
   if (depth > 0) {
     const guides = document.createElement("span");
     guides.className = "wfb-row-guides";
@@ -792,57 +846,39 @@ function createEntryRow(
     row.appendChild(guides);
   }
 
-  if (pinned) {
-    row.draggable = true;
-    row.addEventListener("dragstart", (e) => {
-      e.stopPropagation();
-      activePinnedDrag = { parentPath, itemPath: entry.path };
-      row.classList.add("is-dragging");
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", entry.path);
-      }
+  // [ID 6.3] 개별 항목 우클릭 컨텍스트 메뉴
+  row.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    cb.onContextMenu(e, {
+      kind: "row",
+      tabId: tab.id,
+      cardPath,
+      parentPath,
+      entry,
     });
-    row.addEventListener("dragend", () => {
-      activePinnedDrag = null;
-      row.classList.remove("is-dragging");
-    });
-    row.addEventListener("dragover", (e) => {
-      if (!activePinnedDrag || activePinnedDrag.parentPath !== parentPath || activePinnedDrag.itemPath === entry.path) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      row.classList.add("is-drag-over-row");
-    });
-    row.addEventListener("dragleave", () => {
-      row.classList.remove("is-drag-over-row");
-    });
-    row.addEventListener("drop", (e) => {
-      row.classList.remove("is-drag-over-row");
-      if (!activePinnedDrag || activePinnedDrag.parentPath !== parentPath || activePinnedDrag.itemPath === entry.path) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      const fromPath = activePinnedDrag.itemPath;
-      activePinnedDrag = null;
-      cb.onReorderPinnedItem(parentPath, fromPath, entry.path);
-    });
-  }
+  });
 
   row.addEventListener("mouseenter", () => cb.onInspectEntry(entry));
   row.addEventListener("mouseleave", () => cb.onInspectEntry(null));
 
-  row.addEventListener("click", () => {
-    cb.onFocusCardItem(tab.id, cardPath, entry.path);
+  row.addEventListener("click", (e) => {
+    if (isRenaming) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const shift = e.shiftKey;
+    if (ctrl || shift) {
+      e.preventDefault();
+      cb.onSelectRowClick(tab.id, cardPath, entry, allCardRows, { ctrl, shift });
+      return;
+    }
+    cb.onSelectRowClick(tab.id, cardPath, entry, allCardRows, { ctrl: false, shift: false });
     if (entry.isDir) {
       cb.onToggleSubfolder(entry.path);
     }
   });
 
   row.addEventListener("dblclick", () => {
-    if (!entry.isDir) {
+    if (!isRenaming && !entry.isDir) {
       cb.onOpenFile(entry);
     }
   });
@@ -853,14 +889,18 @@ function createEntryRow(
 
   row.appendChild(createIcon(getEntryIconName(entry.isDir, entry.extension), 14, "wfb-row-icon"));
 
-  const nameWrap = document.createElement("span");
-  nameWrap.className = "wfb-row-name";
+  if (isRenaming) {
+    row.appendChild(createInlineRenameInput(entry.path, entry.name, entry.isDir, cb));
+  } else {
+    const nameWrap = document.createElement("span");
+    nameWrap.className = "wfb-row-name";
 
-  const nameText = document.createElement("span");
-  nameText.className = `wfb-name-text${hl ? ` hl-${hl}` : ""}${bold ? " is-bold" : ""}`;
-  nameText.textContent = entry.name;
-  nameWrap.appendChild(nameText);
-  row.appendChild(nameWrap);
+    const nameText = document.createElement("span");
+    nameText.className = `wfb-name-text${hl ? ` hl-${hl}` : ""}${bold ? " is-bold" : ""}`;
+    nameText.textContent = entry.name;
+    nameWrap.appendChild(nameText);
+    row.appendChild(nameWrap);
+  }
 
   if (entry.isCloudPlaceholder) {
     const cloud = createIcon("cloud", 12, "wfb-cloud-badge");

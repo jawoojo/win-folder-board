@@ -3,7 +3,12 @@ import type { HighlightColor } from "../types";
 
 export interface PaletteController {
   isOpen: () => boolean;
-  open: (anchorEl: HTMLElement | null, targetPath: string, currentColor: HighlightColor | null) => void;
+  open: (
+    anchorEl: HTMLElement | null,
+    targetPath: string,
+    currentColor: HighlightColor | null,
+    lastColor?: HighlightColor,
+  ) => void;
   close: () => void;
   handleKey: (e: KeyboardEvent) => boolean;
 }
@@ -13,10 +18,14 @@ export interface PaletteCallbacks {
   onQuickToggleLast: (targetPath: string) => void;
 }
 
-// [ID 6.2] 7색 파스텔 형광펜 플로팅 팔레트 (= 오픈, 1~7 선택, = 연타 최근 색 토글, 0 지우기)
+// [ID 6.2] 7색 파스텔 형광펜 플로팅 팔레트 (원본 플러그인 obsidian-plugin-styles.css [ID 6.7.23] 픽셀 동일 이식)
+// -> 26x26px 라운드 사각 타일(1~7 + 0 해제), ←/→ + Enter, 1~7, 0/⌫, = 연타 최근 색 토글, 하단 힌트
 export function createHighlightPalette(cb: PaletteCallbacks): PaletteController {
   let el: HTMLElement | null = null;
   let activeTargetPath: string | null = null;
+  let buttons: HTMLButtonElement[] = [];
+  let options: Array<HighlightColor | null> = [];
+  let cursorIdx = 0;
 
   const close = () => {
     if (el) {
@@ -24,6 +33,14 @@ export function createHighlightPalette(cb: PaletteCallbacks): PaletteController 
       el = null;
     }
     activeTargetPath = null;
+    buttons = [];
+    options = [];
+  };
+
+  const syncCursor = () => {
+    buttons.forEach((btn, idx) => {
+      btn.classList.toggle("is-cursor", idx === cursorIdx);
+    });
   };
 
   window.addEventListener("mousedown", (e) => {
@@ -36,6 +53,7 @@ export function createHighlightPalette(cb: PaletteCallbacks): PaletteController 
     anchorEl: HTMLElement | null,
     targetPath: string,
     currentColor: HighlightColor | null,
+    lastColor?: HighlightColor,
   ) => {
     close();
     activeTargetPath = targetPath;
@@ -43,59 +61,65 @@ export function createHighlightPalette(cb: PaletteCallbacks): PaletteController 
     const palette = document.createElement("div");
     palette.className = "wfb-hl-palette";
 
-    for (const item of HIGHLIGHT_PALETTE) {
+    const row = document.createElement("div");
+    row.className = "wfb-hl-palette-row";
+
+    options = [...HIGHLIGHT_PALETTE.map((h) => h.id), null];
+    const initialColor = currentColor ?? lastColor ?? "yellow";
+    cursorIdx = Math.max(0, options.indexOf(initialColor));
+
+    options.forEach((opt, idx) => {
+      const isClear = opt === null;
+      const meta = isClear ? null : HIGHLIGHT_PALETTE[idx];
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `wfb-hl-swatch${currentColor === item.id ? " is-selected" : ""}`;
-      btn.title = `${item.label} (${item.key})`;
+      btn.className =
+        "wfb-hl-swatch " +
+        (isClear ? "is-clear" : `is-${opt}`) +
+        (!isClear && currentColor === opt ? " is-current" : "");
+      btn.textContent = isClear ? "0" : String(idx + 1);
+      btn.title = isClear ? "형광펜 해제 (0 / Backspace)" : `${meta?.label ?? opt} (${idx + 1})`;
 
-      const dot = document.createElement("span");
-      dot.className = "wfb-hl-dot";
-      dot.style.background = item.swatch;
-      btn.appendChild(dot);
-
-      const key = document.createElement("span");
-      key.className = "wfb-hl-key";
-      key.textContent = item.key;
-      btn.appendChild(key);
+      btn.addEventListener("mouseenter", () => {
+        cursorIdx = idx;
+        syncCursor();
+      });
 
       btn.addEventListener("click", (e) => {
+        e.preventDefault();
         e.stopPropagation();
         const path = activeTargetPath;
         close();
-        if (path) cb.onApplyColor(path, item.id);
+        if (path) cb.onApplyColor(path, opt);
       });
 
-      palette.appendChild(btn);
-    }
-
-    const clearBtn = document.createElement("button");
-    clearBtn.type = "button";
-    clearBtn.className = "wfb-hl-clear";
-    clearBtn.textContent = "0 지움";
-    clearBtn.title = "형광펜 제거 (0)";
-    clearBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const path = activeTargetPath;
-      close();
-      if (path) cb.onApplyColor(path, null);
+      buttons.push(btn);
+      row.appendChild(btn);
     });
-    palette.appendChild(clearBtn);
+
+    palette.appendChild(row);
+
+    const hint = document.createElement("div");
+    hint.className = "wfb-hl-palette-hint";
+    hint.textContent = "1-7 색 · = 최근 색 토글 · 0/⌫ 해제 · Esc 닫기";
+    palette.appendChild(hint);
 
     document.body.appendChild(palette);
     el = palette;
+    syncCursor();
 
-    // 포커스 요소 근처에 겹치지 않게 배치 (화면 경계 클램프)
-    const popRect = palette.getBoundingClientRect();
-    let left = Math.max(12, (window.innerWidth - popRect.width) / 2);
+    const palRect = palette.getBoundingClientRect();
+    const margin = 8;
+    let left = Math.max(margin, (window.innerWidth - palRect.width) / 2);
     let top = 84;
     if (anchorEl) {
       const r = anchorEl.getBoundingClientRect();
-      left = Math.min(Math.max(12, r.left), window.innerWidth - popRect.width - 12);
-      top = r.bottom + 6;
-      if (top + popRect.height > window.innerHeight - 30) {
-        top = Math.max(40, r.top - popRect.height - 6);
-      }
+      left = Math.max(margin, Math.min(r.left + 12, window.innerWidth - palRect.width - margin));
+      const spaceBelow = window.innerHeight - r.bottom;
+      top =
+        spaceBelow >= palRect.height + 10
+          ? r.bottom + 4
+          : Math.max(margin, r.top - palRect.height - 4);
     }
     palette.style.left = `${Math.round(left)}px`;
     palette.style.top = `${Math.round(top)}px`;
@@ -111,7 +135,6 @@ export function createHighlightPalette(cb: PaletteCallbacks): PaletteController 
       return true;
     }
 
-    // = 키 연타 시 최근 사용 색 즉시 토글
     if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === "Equal") {
       e.preventDefault();
       close();
@@ -119,7 +142,7 @@ export function createHighlightPalette(cb: PaletteCallbacks): PaletteController 
       return true;
     }
 
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === "Digit0") {
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.code === "Digit0" || e.code === "Backspace")) {
       e.preventDefault();
       close();
       cb.onApplyColor(path, null);
@@ -135,7 +158,23 @@ export function createHighlightPalette(cb: PaletteCallbacks): PaletteController 
       return true;
     }
 
-    return false;
+    if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
+      e.preventDefault();
+      const delta = e.code === "ArrowRight" ? 1 : -1;
+      cursorIdx = (cursorIdx + delta + options.length) % options.length;
+      syncCursor();
+      return true;
+    }
+
+    if (e.code === "Enter" || e.code === "Space") {
+      e.preventDefault();
+      const chosen = options[cursorIdx] ?? null;
+      close();
+      cb.onApplyColor(path, chosen);
+      return true;
+    }
+
+    return true;
   };
 
   return {

@@ -1,18 +1,26 @@
 import "./styles/main.css";
 
 import {
+  copyEntries,
+  createNewFile,
+  createNewFolder,
   getBasecampInfo,
   loadBoardSnapshot,
+  moveEntries,
   onFsChanged,
   openItem,
   openRecycleBin,
   readFolderChildren,
+  renameEntry,
+  revealItem,
+  trashEntries,
   watchDirectories,
 } from "./services/ipc";
 import {
   hydratePersistedState,
   popUndoSnapshot,
   pushUndoSnapshot,
+  remapMetadataPaths,
   runOrphanGcIfDue,
   scheduleSave,
 } from "./state/persistence";
@@ -22,19 +30,27 @@ import {
   createInitialState,
   createTab,
   findEntryByPath,
+  flattenCardRows,
   getActiveTab,
   getCardOrderKey,
   getCardSizeConfig,
   getOrderedCards,
   getSecondaryTab,
+  isItemPinned,
 } from "./state/store";
-import type { CardSizePreset, FolderOneShotSort, FsEntry, HighlightColor } from "./types";
-import type { FlowBoardCallbacks } from "./ui/flow-board";
+import type { CardSizePreset, FolderOneShotSort, FsEntry, HighlightColor, SearchHit } from "./types";
+import type { ContextMenuItem } from "./ui/context-menu";
+import { closeContextMenu, isContextMenuOpen, openContextMenu } from "./ui/context-menu";
+import type { ContextMenuTarget, FlowBoardCallbacks } from "./ui/flow-board";
 import { renderBoardPanes, scrollCardWindowInPlace } from "./ui/flow-board";
 import { createHighlightPalette } from "./ui/highlight-palette";
 import { createIcon } from "./ui/icons";
 import { applyFocusDom, bindKeyboardNavigation } from "./ui/keyboard";
+import { openNamePromptModal } from "./ui/name-modal";
+import { bindPointerDrag } from "./ui/pointer-drag";
 import { togglePopoverMenu } from "./ui/popover";
+import { createSearchController } from "./ui/search-overlay";
+import { closeShortcutModal, isShortcutModalOpen, toggleShortcutModal } from "./ui/shortcut-modal";
 import { renderSidebar } from "./ui/sidebar";
 import { renderStatusBar } from "./ui/status-bar";
 import { renderTabBar } from "./ui/tab-bar";
@@ -48,9 +64,13 @@ const sidebarEl = document.getElementById("sidebar")!;
 const boardPanesEl = document.getElementById("board-panes")!;
 const statusBarEl = document.getElementById("status-bar")!;
 
+// [ID 6.6 / 6.7] 다중 선택 / Alt 들고 이동 플로팅 바 (필요할 때만 표시)
+const floatingBarEl = document.createElement("div");
+floatingBarEl.className = "wfb-floating-bar is-hidden";
+appEl.appendChild(floatingBarEl);
+
 const darkMediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
-// [ID 4.8] 테마 모드 적용 (system = OS 다크모드 실시간 추종, light/dark = 수동 고정)
 function applyTheme(): void {
   const resolved =
     state.theme === "system" ? (darkMediaQuery.matches ? "dark" : "light") : state.theme;
@@ -58,9 +78,7 @@ function applyTheme(): void {
 }
 
 darkMediaQuery.addEventListener("change", () => {
-  if (state.theme === "system") {
-    applyTheme();
-  }
+  if (state.theme === "system") applyTheme();
 });
 
 let toastTimer: number | null = null;
@@ -73,46 +91,129 @@ function showToast(message: string): void {
     toastTimer = null;
     state.toastMessage = null;
     renderStatusBar(statusBarEl, state);
-  }, 2000);
+  }, 2200);
 }
 
-// [ID 6.2] 7색 파스텔 형광펜 플로팅 팔레트 인스턴스
+function getParentDir(p: string): string {
+  const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+  return idx > 0 ? p.slice(0, idx) : "";
+}
+
+// [ID 6.6] 현재 작업 대상 경로 목록 추출 (다중 선택 중이면 선택 전체, 아니면 단일 포커스 대상)
+function resolveActionPaths(fallbackPath: string | null): string[] {
+  if (state.selectedPaths.size > 0) {
+    if (!fallbackPath || state.selectedPaths.has(fallbackPath)) {
+      return Array.from(state.selectedPaths);
+    }
+  }
+  return fallbackPath ? [fallbackPath] : [];
+}
+
+// [ID 6.5] 새 파일/폴더/붙여넣기 대상 디렉토리 판별
+function resolveFocusedTargetDir(): string | null {
+  const active = getActiveTab(state);
+  if (!active) return null;
+  if (active.focusedItemPath) {
+    const entry = findEntryByPath(state, active, active.focusedItemPath);
+    if (entry?.isDir) return entry.path;
+    const parent = getParentDir(active.focusedItemPath);
+    if (parent) return parent;
+  }
+  return active.focusedCardPath ?? active.rootPath;
+}
+
+// [ID 5.4] 보드 내 초고속 검색 컨트롤러 (Rust 인메모리 + 한글 초성 검색)
+const searchController = createSearchController({
+  getActiveRootPath: () => getActiveTab(state)?.rootPath ?? null,
+  onOpenHit: (hit: SearchHit) => {
+    const active = getActiveTab(state);
+    if (hit.entry.isDir && active) {
+      enterFolder(active.id, hit.entry.path, hit.entry.name, false);
+    } else {
+      void openItem(hit.entry.path);
+    }
+  },
+  onJumpToHit: (hit: SearchHit) => {
+    void jumpToSearchHit(hit);
+  },
+});
+
+// [ID 5.4] 검색 결과 위치로 보드 점프 (접힌 카드·중간 하위폴더 자동 펼침 + 포커스 하이라이트)
+async function jumpToSearchHit(hit: SearchHit): Promise<void> {
+  const active = getActiveTab(state);
+  if (!active) return;
+
+  state.collapsedCards.delete(hit.topCardPath);
+
+  // 대상 항목이 카드 내 중첩 하위폴더 안에 있으면 중간 폴더들을 순서대로 자동 펼침
+  const sep = hit.entry.path.includes("\\") ? "\\" : "/";
+  if (hit.entry.path.startsWith(`${hit.topCardPath}${sep}`)) {
+    const remainder = hit.entry.path.slice(hit.topCardPath.length + 1);
+    const parts = remainder.split(sep);
+    let acc = hit.topCardPath;
+    for (let i = 0; i < parts.length - 1; i++) {
+      acc = `${acc}${sep}${parts[i]}`;
+      if (!state.expandedSubfolders.has(acc)) {
+        try {
+          const children = await readFolderChildren(acc);
+          state.expandedSubfolders.set(acc, children);
+        } catch {
+          break;
+        }
+      }
+    }
+  }
+
+  active.focusedCardPath = hit.topCardPath;
+  active.focusedItemPath = hit.entry.path === hit.topCardPath ? null : hit.entry.path;
+  state.inspectedEntry = hit.entry;
+  renderAll();
+  applyFocusDom(boardPanesEl, active, true);
+  syncDirectoryWatcher();
+}
+
+// [ID 6.2] 7색 파스텔 형광펜 플로팅 팔레트 (다중 선택 일괄 적용 지원)
 const highlightPalette = createHighlightPalette({
-  onApplyColor: (targetPath, color) => applyHighlight(targetPath, color),
+  onApplyColor: (targetPath, color) => applyHighlight(resolveActionPaths(targetPath), color),
   onQuickToggleLast: (targetPath) => {
+    const paths = resolveActionPaths(targetPath);
     const cur = state.highlights.get(targetPath);
     if (cur === state.lastHighlightColor) {
-      applyHighlight(targetPath, null);
+      applyHighlight(paths, null);
     } else {
-      applyHighlight(targetPath, state.lastHighlightColor);
+      applyHighlight(paths, state.lastHighlightColor);
     }
   },
 });
 
-function applyHighlight(targetPath: string, color: HighlightColor | null): void {
+function applyHighlight(paths: string[], color: HighlightColor | null): void {
+  if (paths.length === 0) return;
   pushUndoSnapshot(state, color ? "형광펜 적용" : "형광펜 제거");
-  if (color) {
-    state.highlights.set(targetPath, color);
-    state.lastHighlightColor = color;
-    showToast("형광펜 적용");
-  } else {
-    state.highlights.delete(targetPath);
-    showToast("형광펜 제거");
+  for (const p of paths) {
+    if (color) state.highlights.set(p, color);
+    else state.highlights.delete(p);
   }
+  if (color) state.lastHighlightColor = color;
+  showToast(
+    color
+      ? paths.length > 1
+        ? `형광펜 적용 (${paths.length}개)`
+        : "형광펜 적용"
+      : "형광펜 제거",
+  );
   scheduleSave(state);
   renderAll();
 }
 
-function toggleBold(targetPath: string): void {
-  const had = state.boldItems.has(targetPath);
-  pushUndoSnapshot(state, had ? "굵게 해제" : "굵게 적용");
-  if (had) {
-    state.boldItems.delete(targetPath);
-    showToast("굵게 해제");
-  } else {
-    state.boldItems.add(targetPath);
-    showToast("굵게 적용");
+function toggleBold(paths: string[]): void {
+  if (paths.length === 0) return;
+  const allBold = paths.every((p) => state.boldItems.has(p));
+  pushUndoSnapshot(state, allBold ? "굵게 해제" : "굵게 적용");
+  for (const p of paths) {
+    if (allBold) state.boldItems.delete(p);
+    else state.boldItems.add(p);
   }
+  showToast(allBold ? "굵게 해제" : paths.length > 1 ? `굵게 적용 (${paths.length}개)` : "굵게 적용");
   scheduleSave(state);
   renderAll();
 }
@@ -154,15 +255,23 @@ function getCurrentCardOrderKeysForRoot(rootPath: string): string[] {
   return getOrderedCards(state, rootPath, tab.snapshot.cards).map((c) => getCardOrderKey(c));
 }
 
-function reorderFolderCard(rootPath: string, fromOrderKey: string, toOrderKey: string): void {
+// [ID 6.1] 카드 순서 before/after 정밀 드롭 반영
+function reorderFolderCard(
+  rootPath: string,
+  fromOrderKey: string,
+  toOrderKey: string,
+  position: "before" | "after",
+): void {
   const order = getCurrentCardOrderKeysForRoot(rootPath);
   const fromIdx = order.indexOf(fromOrderKey);
-  const toIdx = order.indexOf(toOrderKey);
-  if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+  if (fromIdx === -1 || fromOrderKey === toOrderKey) return;
 
   pushUndoSnapshot(state, "카드 순서 변경");
   const [moved] = order.splice(fromIdx, 1);
-  order.splice(toIdx, 0, moved);
+  const targetIdx = order.indexOf(toOrderKey);
+  if (targetIdx === -1) return;
+  const insertIdx = position === "after" ? targetIdx + 1 : targetIdx;
+  order.splice(insertIdx, 0, moved);
   state.folderOrder.set(rootPath, order);
   scheduleSave(state);
   renderAll();
@@ -182,7 +291,6 @@ function moveFolderCardByDelta(rootPath: string, orderKey: string, delta: number
   renderAll();
 }
 
-// [ID 6.1] 1회성 폴더 정렬 (잠금 없음 -> 정렬 직후 곧바로 자유 드래그 가능, 직속 카드는 맨 앞 정돈)
 function applyOneShotFolderSort(mode: FolderOneShotSort): void {
   const active = getActiveTab(state);
   if (!active?.snapshot) return;
@@ -217,7 +325,498 @@ function applyOneShotFolderSort(mode: FolderOneShotSort): void {
   renderAll();
 }
 
-// [ID 3.9] 현재 화면에 보이는 탭 루트들과 펼친 하위 폴더를 Rust 실시간 감시자에 동기화
+// [ID 6.5] 파일·폴더 안전 일괄 이동 + 경로 자동 추적 + 통합 Ctrl+Z 역이동 지원
+async function performMoveItems(paths: string[], destDir: string): Promise<void> {
+  if (paths.length === 0 || !destDir) return;
+  try {
+    const remaps = await moveEntries(paths, destDir);
+    if (remaps.length === 0) return;
+
+    const revertMoves = remaps
+      .map((r) => ({ currentPath: r.newPath, originalParent: getParentDir(r.oldPath) }))
+      .filter((r) => r.originalParent.length > 0);
+
+    pushUndoSnapshot(state, `항목 이동 (${remaps.length}개)`, revertMoves);
+    remapMetadataPaths(state, remaps);
+    state.selectedPaths.clear();
+    state.selectionAnchorPath = null;
+    showToast(`${remaps.length}개 항목 이동됨`);
+    await refreshVisibleTabs();
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+async function performRenameEntry(oldPath: string, newName: string): Promise<void> {
+  state.renamingPath = null;
+  try {
+    const remap = await renameEntry(oldPath, newName);
+    if (remap.oldPath !== remap.newPath) {
+      pushUndoSnapshot(state, "이름 바꾸기");
+      remapMetadataPaths(state, [remap]);
+      const active = getActiveTab(state);
+      if (active?.focusedItemPath === oldPath) active.focusedItemPath = remap.newPath;
+      if (active?.focusedCardPath === oldPath) active.focusedCardPath = remap.newPath;
+      showToast(`이름 변경: ${newName}`);
+      await refreshVisibleTabs();
+    } else {
+      renderAll();
+    }
+  } catch (err) {
+    showToast(String(err));
+    renderAll();
+  }
+}
+
+function promptNewFileIn(parentDir: string): void {
+  openNamePromptModal({
+    title: "새 파일 만들기",
+    placeholder: "예: 메모.txt 또는 회의록.md",
+    confirmLabel: "생성",
+    onConfirm: async (name) => {
+      try {
+        await createNewFile(parentDir, name);
+        showToast(`새 파일 생성: ${name}`);
+        await refreshVisibleTabs();
+      } catch (err) {
+        showToast(String(err));
+      }
+    },
+  });
+}
+
+function promptNewFolderIn(parentDir: string): void {
+  openNamePromptModal({
+    title: "새 폴더 만들기",
+    placeholder: "새 폴더 이름",
+    confirmLabel: "생성",
+    onConfirm: async (name) => {
+      try {
+        await createNewFolder(parentDir, name);
+        showToast(`새 폴더 생성: ${name}`);
+        await refreshVisibleTabs();
+      } catch (err) {
+        showToast(String(err));
+      }
+    },
+  });
+}
+
+async function performTrashPaths(paths: string[]): Promise<void> {
+  if (paths.length === 0) return;
+  try {
+    const count = await trashEntries(paths);
+    if (count > 0) {
+      state.selectedPaths.clear();
+      state.selectionAnchorPath = null;
+      showToast(`${count}개 항목을 휴지통으로 이동했습니다`);
+      await refreshVisibleTabs();
+    }
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+async function performPasteInto(destDir: string): Promise<void> {
+  if (!state.clipboard || state.clipboard.paths.length === 0) return;
+  const { mode, paths } = state.clipboard;
+  try {
+    if (mode === "cut") {
+      state.clipboard = null;
+      await performMoveItems(paths, destDir);
+    } else {
+      const created = await copyEntries(paths, destDir);
+      showToast(`${created.length}개 항목 붙여넣기 완료`);
+      await refreshVisibleTabs();
+    }
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+// [ID 6.7] Alt+방향키 들고 이동(Carry Mode) 단계 이동 & Alt 해제 시 드롭
+function stepCarryMode(delta: number): void {
+  const active = getActiveTab(state);
+  if (!active?.snapshot) return;
+  const ordered = getOrderedCards(state, active.rootPath, active.snapshot.cards);
+  if (ordered.length < 2) return;
+
+  if (!state.carry) {
+    const paths = resolveActionPaths(active.focusedItemPath);
+    if (paths.length === 0) return;
+    const curCardIdx = ordered.findIndex((c) => c.path === active.focusedCardPath);
+    const nextIdx = Math.max(0, Math.min(ordered.length - 1, (curCardIdx === -1 ? 0 : curCardIdx) + delta));
+    const target = ordered[nextIdx];
+    state.carry = { paths, targetCardPath: target.path, targetCardName: target.name };
+  } else {
+    const curIdx = ordered.findIndex((c) => c.path === state.carry!.targetCardPath);
+    const nextIdx = Math.max(0, Math.min(ordered.length - 1, (curIdx === -1 ? 0 : curIdx) + delta));
+    const target = ordered[nextIdx];
+    state.carry = {
+      paths: state.carry.paths,
+      targetCardPath: target.path,
+      targetCardName: target.name,
+    };
+  }
+  renderAll();
+}
+
+function commitCarryMode(): void {
+  if (!state.carry) return;
+  const { paths, targetCardPath } = state.carry;
+  state.carry = null;
+  renderFloatingBar();
+  void performMoveItems(paths, targetCardPath);
+}
+
+// [ID 6.8] [ / ] 일괄 접기/펼치기 (포커스 카드 하위폴더 일괄, 직속 카드에서는 전체 카드 일괄)
+async function bulkFoldSubfolders(expand: boolean): Promise<void> {
+  const active = getActiveTab(state);
+  if (!active?.snapshot) return;
+  const focusedCard = active.snapshot.cards.find((c) => c.path === active.focusedCardPath);
+
+  if (!focusedCard || focusedCard.isRootFiles) {
+    if (expand) {
+      state.collapsedCards.clear();
+      showToast("모든 폴더 카드 펼침");
+    } else {
+      for (const c of active.snapshot.cards) {
+        if (!c.isRootFiles) state.collapsedCards.add(c.path);
+      }
+      showToast("모든 폴더 카드 접음");
+    }
+    scheduleSave(state);
+    renderAll();
+    return;
+  }
+
+  const subdirs = focusedCard.items.filter((i) => i.isDir);
+  if (subdirs.length === 0) return;
+
+  if (!expand) {
+    for (const sub of subdirs) {
+      for (const key of Array.from(state.expandedSubfolders.keys())) {
+        if (key === sub.path || key.startsWith(`${sub.path}/`) || key.startsWith(`${sub.path}\\`)) {
+          state.expandedSubfolders.delete(key);
+        }
+      }
+    }
+    showToast("하위 폴더 모두 접음");
+  } else {
+    await Promise.all(
+      subdirs.map(async (sub) => {
+        if (!state.expandedSubfolders.has(sub.path)) {
+          try {
+            const children = await readFolderChildren(sub.path);
+            state.expandedSubfolders.set(sub.path, children);
+          } catch {
+            // 접근 불가 폴더는 건너뜀
+          }
+        }
+      }),
+    );
+    showToast("하위 폴더 모두 펼침");
+  }
+  renderAll();
+  syncDirectoryWatcher();
+}
+
+// [ID 6.3] 0ms 하이브리드 우클릭 컨텍스트 메뉴 빌더
+function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
+  if (e.shiftKey) {
+    showToast("Windows 원본 우클릭 메뉴(IContextMenu)는 Windows PC에서 연동됩니다");
+    return;
+  }
+
+  const active = getActiveTab(state);
+  const hasClipboard = Boolean(state.clipboard && state.clipboard.paths.length > 0);
+  const items: ContextMenuItem[] = [];
+
+  if (target.kind === "row" && target.entry) {
+    const entry = target.entry;
+    const isMultiTarget = state.selectedPaths.size >= 2 && state.selectedPaths.has(entry.path);
+    const actionPaths = isMultiTarget ? Array.from(state.selectedPaths) : [entry.path];
+    const deleteLabel = actionPaths.length > 1 ? `삭제 (${actionPaths.length}개)` : "삭제";
+    const pinned = isItemPinned(state, target.parentPath, entry.path);
+
+    items.push({
+      label: entry.isDir ? "폴더로 진입" : "열기",
+      shortcut: "Enter",
+      icon: entry.isDir ? "arrow-right" : "external-link",
+      onSelect: () => {
+        if (entry.isDir) enterFolder(target.tabId, entry.path, entry.name, false);
+        else void openItem(entry.path);
+      },
+    });
+    if (entry.isDir) {
+      items.push({
+        label: "새 탭에서 열기",
+        shortcut: "Ctrl+Enter",
+        icon: "plus",
+        onSelect: () => enterFolder(target.tabId, entry.path, entry.name, true),
+      });
+    }
+
+    items.push({ separator: true });
+    // [ID 6.3] 파일 위 우클릭 시에도 소속 폴더에 즉시 새 파일/새 폴더 생성
+    const createParent = entry.isDir ? entry.path : target.parentPath;
+    items.push({
+      label: "새 파일",
+      shortcut: "N",
+      icon: "file-plus",
+      onSelect: () => promptNewFileIn(createParent),
+    });
+    items.push({
+      label: "새 폴더",
+      shortcut: "Shift+N",
+      icon: "folder-plus",
+      onSelect: () => promptNewFolderIn(createParent),
+    });
+
+    items.push({ separator: true });
+    items.push({
+      label: actionPaths.length > 1 ? `복사 (${actionPaths.length}개)` : "복사",
+      shortcut: "Ctrl+C",
+      icon: "copy",
+      onSelect: () => {
+        state.clipboard = { mode: "copy", paths: actionPaths };
+        showToast(`${actionPaths.length}개 항목 복사됨`);
+        renderAll();
+      },
+    });
+    items.push({
+      label: actionPaths.length > 1 ? `잘라내기 (${actionPaths.length}개)` : "잘라내기",
+      shortcut: "Ctrl+X",
+      icon: "scissors",
+      onSelect: () => {
+        state.clipboard = { mode: "cut", paths: actionPaths };
+        showToast(`${actionPaths.length}개 항목 잘라냄`);
+        renderAll();
+      },
+    });
+    if (hasClipboard) {
+      items.push({
+        label: "붙여넣기",
+        shortcut: "Ctrl+V",
+        icon: "clipboard",
+        onSelect: () => void performPasteInto(createParent),
+      });
+    }
+    items.push({
+      label: "이름 바꾸기",
+      shortcut: "F2",
+      icon: "pencil",
+      disabled: actionPaths.length > 1,
+      onSelect: () => {
+        state.renamingPath = entry.path;
+        renderAll();
+      },
+    });
+    items.push({
+      label: "경로 복사",
+      icon: "copy",
+      onSelect: () => {
+        void navigator.clipboard?.writeText(actionPaths.join("\n"));
+        showToast("경로가 클립보드에 복사되었습니다");
+      },
+    });
+
+    items.push({ separator: true });
+    items.push({
+      label: pinned ? "상단 고정 해제" : "상단 고정",
+      shortcut: "P",
+      icon: "pin",
+      onSelect: () => togglePinItem(target.parentPath, entry.path),
+    });
+    items.push({
+      label: "형광펜",
+      shortcut: "=",
+      icon: "highlighter",
+      onSelect: () => {
+        const anchor = boardPanesEl.querySelector<HTMLElement>(
+          `.wfb-row[data-item-path="${CSS.escape(entry.path)}"]`,
+        );
+        highlightPalette.open(
+          anchor,
+          entry.path,
+          state.highlights.get(entry.path) ?? null,
+          state.lastHighlightColor,
+        );
+      },
+    });
+    items.push({
+      label: state.boldItems.has(entry.path) ? "굵게 해제" : "굵게",
+      shortcut: "Ctrl+B",
+      icon: "bold",
+      onSelect: () => toggleBold(actionPaths),
+    });
+
+    items.push({ separator: true });
+    items.push({
+      label: deleteLabel,
+      shortcut: "Del",
+      icon: "trash-2",
+      danger: true,
+      onSelect: () => void performTrashPaths(actionPaths),
+    });
+    items.push({
+      label: "탐색기에서 보기",
+      icon: "external-link",
+      onSelect: () => void revealItem(entry.path),
+    });
+    items.push({ separator: true });
+    items.push({
+      label: "Windows 원본 메뉴 더보기 ▸",
+      shortcut: "Shift+우클릭",
+      onSelect: () => showToast("Windows 원본 셸 메뉴(IContextMenu)는 Windows PC에서 활성화됩니다"),
+    });
+  } else {
+    const destDir = target.parentPath || active?.rootPath || "";
+    const isRealFolderCard = target.kind === "card" && target.card && !target.card.isRootFiles;
+
+    if (isRealFolderCard && target.card) {
+      const card = target.card;
+      items.push({
+        label: "이 폴더로 들어가기",
+        shortcut: "Enter",
+        icon: "arrow-right",
+        onSelect: () => enterFolder(target.tabId, card.path, card.name, false),
+      });
+      items.push({
+        label: "새 탭에서 열기",
+        shortcut: "Ctrl+Enter",
+        icon: "plus",
+        onSelect: () => enterFolder(target.tabId, card.path, card.name, true),
+      });
+      items.push({ separator: true });
+    }
+
+    items.push({
+      label: "새 파일",
+      shortcut: "N",
+      icon: "file-plus",
+      onSelect: () => promptNewFileIn(destDir),
+    });
+    items.push({
+      label: "새 폴더",
+      shortcut: "Shift+N",
+      icon: "folder-plus",
+      onSelect: () => promptNewFolderIn(destDir),
+    });
+
+    if (hasClipboard) {
+      items.push({
+        label: "붙여넣기",
+        shortcut: "Ctrl+V",
+        icon: "clipboard",
+        onSelect: () => void performPasteInto(destDir),
+      });
+    }
+
+    if (isRealFolderCard && target.card) {
+      const card = target.card;
+      items.push({ separator: true });
+      items.push({
+        label: "이름 바꾸기",
+        shortcut: "F2",
+        icon: "pencil",
+        onSelect: () => {
+          state.renamingPath = card.path;
+          renderAll();
+        },
+      });
+      items.push({
+        label: "형광펜",
+        shortcut: "=",
+        icon: "highlighter",
+        onSelect: () => {
+          const anchor = boardPanesEl.querySelector<HTMLElement>(
+            `.wfb-card[data-card-path="${CSS.escape(card.path)}"] .wfb-card-header`,
+          );
+          highlightPalette.open(
+            anchor,
+            card.path,
+            state.highlights.get(card.path) ?? null,
+            state.lastHighlightColor,
+          );
+        },
+      });
+      items.push({
+        label: state.boldItems.has(card.path) ? "굵게 해제" : "굵게",
+        shortcut: "Ctrl+B",
+        icon: "bold",
+        onSelect: () => toggleBold([card.path]),
+      });
+      items.push({ separator: true });
+      items.push({
+        label: "삭제",
+        shortcut: "Del",
+        icon: "trash-2",
+        danger: true,
+        onSelect: () => void performTrashPaths([card.path]),
+      });
+    }
+
+    if (destDir) {
+      items.push({ separator: true });
+      items.push({
+        label: "탐색기에서 보기",
+        icon: "external-link",
+        onSelect: () => void revealItem(destDir),
+      });
+    }
+  }
+
+  openContextMenu(e.clientX, e.clientY, items);
+}
+
+// [ID 6.6 / 6.7] 다중 선택 / Alt 들고 이동 플로팅 상태 바 렌더링
+function renderFloatingBar(): void {
+  floatingBarEl.textContent = "";
+
+  if (state.carry) {
+    floatingBarEl.classList.remove("is-hidden");
+    floatingBarEl.classList.add("is-carry");
+    const msg = document.createElement("span");
+    msg.textContent = `${state.carry.paths.length}개 항목 들고 이동 → ${state.carry.targetCardName}  (Alt 떼면 드롭 · Esc 취소)`;
+    floatingBarEl.appendChild(msg);
+    return;
+  }
+
+  floatingBarEl.classList.remove("is-carry");
+  if (state.selectedPaths.size < 2) {
+    floatingBarEl.classList.add("is-hidden");
+    return;
+  }
+
+  floatingBarEl.classList.remove("is-hidden");
+
+  const count = document.createElement("span");
+  count.className = "wfb-floating-count";
+  count.textContent = `${state.selectedPaths.size}개 선택됨`;
+  floatingBarEl.appendChild(count);
+
+  const trashBtn = document.createElement("button");
+  trashBtn.type = "button";
+  trashBtn.className = "wfb-tool-btn";
+  trashBtn.title = "선택 항목 휴지통으로 삭제 (Delete)";
+  trashBtn.appendChild(createIcon("trash-2", 13));
+  trashBtn.addEventListener("click", () => void performTrashPaths(Array.from(state.selectedPaths)));
+  floatingBarEl.appendChild(trashBtn);
+
+  const clearBtn = document.createElement("button");
+  clearBtn.type = "button";
+  clearBtn.className = "wfb-tool-btn";
+  clearBtn.title = "선택 해제 (Esc)";
+  clearBtn.appendChild(createIcon("x", 13));
+  clearBtn.addEventListener("click", () => {
+    state.selectedPaths.clear();
+    state.selectionAnchorPath = null;
+    renderAll();
+  });
+  floatingBarEl.appendChild(clearBtn);
+}
+
 function syncDirectoryWatcher(): void {
   const roots = new Set<string>();
   const active = getActiveTab(state);
@@ -229,7 +828,15 @@ function syncDirectoryWatcher(): void {
   void watchDirectories(Array.from(roots), extraSubfolders);
 }
 
-// [ID 4.1.2] 현재 탭의 모든 카드에 프리셋/고정 상태를 일괄 적용 (+ Ctrl+Z 지원)
+async function refreshVisibleTabs(): Promise<void> {
+  const active = getActiveTab(state);
+  const secondary = getSecondaryTab(state);
+  const jobs: Promise<void>[] = [];
+  if (active) jobs.push(refreshTabQuietly(active.id));
+  if (secondary && secondary.id !== active?.id) jobs.push(refreshTabQuietly(secondary.id));
+  await Promise.all(jobs);
+}
+
 function applyBulkCardSize(action: string): void {
   const active = getActiveTab(state);
   if (!active?.snapshot) return;
@@ -265,7 +872,6 @@ function renderToolbar(): void {
   toolbarEl.textContent = "";
   const active = getActiveTab(state);
 
-  // [ID 4.4] 좌측 영역: 사이드바 토글 · 상위 폴더 · 굵은 루트 제목 (reference-ui.jpg 스타일)
   const left = document.createElement("div");
   left.className = "wfb-toolbar-left";
 
@@ -289,9 +895,7 @@ function renderToolbar(): void {
   upBtn.appendChild(createIcon("arrow-left", 15));
   upBtn.addEventListener("click", () => {
     const parent = active?.snapshot?.parentPath;
-    if (active && parent) {
-      void navigateTab(active.id, parent);
-    }
+    if (active && parent) void navigateTab(active.id, parent);
   });
   left.appendChild(upBtn);
 
@@ -310,19 +914,20 @@ function renderToolbar(): void {
   }
   left.appendChild(crumb);
 
-  // [ID 4.4] 우측 영역: 캡슐형 Search 창 + 1px 선형 SVG 아이콘 툴바 + 커스텀 팝오버 (기본 <select> 배제)
   const right = document.createElement("div");
   right.className = "wfb-toolbar-right";
 
+  // [ID 5.4] 캡슐형 Search... 창 (Rust 인메모리 + 한글 초성 검색 연결)
   const searchBox = document.createElement("label");
   searchBox.className = "wfb-search-box";
   searchBox.appendChild(createIcon("search", 13));
   const searchInput = document.createElement("input");
   searchInput.type = "text";
   searchInput.className = "wfb-search-input";
-  searchInput.placeholder = "Search...";
-  searchInput.title = "보드 내 검색 (Step C에서 Rust 초성 검색 연결 예정)";
+  searchInput.placeholder = "Search... (/)";
+  searchInput.title = "보드 내 초고속 검색 · 한글 초성 지원 (/ 또는 Ctrl+F)";
   searchBox.appendChild(searchInput);
+  searchController.attachInput(searchInput, searchBox);
   right.appendChild(searchBox);
 
   const fileSortBtn = document.createElement("button");
@@ -332,9 +937,7 @@ function renderToolbar(): void {
     state.fileSortMode === "modified"
       ? "파일 정렬: 최근 수정순 (클릭하여 이름순 전환)"
       : "파일 정렬: 이름순 (클릭하여 최근 수정순 전환)";
-  fileSortBtn.appendChild(
-    createIcon(state.fileSortMode === "modified" ? "clock" : "arrow-down-az", 15),
-  );
+  fileSortBtn.appendChild(createIcon(state.fileSortMode === "modified" ? "clock" : "arrow-down-az", 15));
   fileSortBtn.addEventListener("click", () => {
     state.fileSortMode = state.fileSortMode === "modified" ? "name" : "modified";
     scheduleSave(state);
@@ -413,7 +1016,6 @@ function renderToolbar(): void {
   });
   right.appendChild(dateBtn);
 
-  // [ID 4.1.4] 2단계 이상 하위 폴더 세로 계층선 일괄 토글 (호버·포커스 카드에서 노출)
   const guidesBtn = document.createElement("button");
   guidesBtn.type = "button";
   guidesBtn.className = `wfb-tool-btn${state.showSubfolderGuides ? " is-active" : ""}`;
@@ -429,7 +1031,6 @@ function renderToolbar(): void {
   });
   right.appendChild(guidesBtn);
 
-  // [ID 4.1.6] Flow 카드 상시 테두리·배경 표시 토글 (원본 플러그인 [ID 6.5.107] 계승)
   const bordersBtn = document.createElement("button");
   bordersBtn.type = "button";
   bordersBtn.className = `wfb-tool-btn${state.showCardBorders ? " is-active" : ""}`;
@@ -445,19 +1046,16 @@ function renderToolbar(): void {
   });
   right.appendChild(bordersBtn);
 
-  // [ID 4.8] 다크/라이트/시스템 테마 3단계 순환 버튼
   const themeBtn = document.createElement("button");
   themeBtn.type = "button";
   themeBtn.className = "wfb-tool-btn";
-  const themeIcon =
-    state.theme === "dark" ? "moon" : state.theme === "light" ? "sun" : "monitor";
+  const themeIcon = state.theme === "dark" ? "moon" : state.theme === "light" ? "sun" : "monitor";
   const themeLabel =
     state.theme === "dark" ? "다크 모드" : state.theme === "light" ? "라이트 모드" : "시스템 테마";
   themeBtn.title = `테마: ${themeLabel} (클릭하여 전환)`;
   themeBtn.appendChild(createIcon(themeIcon, 15));
   themeBtn.addEventListener("click", () => {
-    state.theme =
-      state.theme === "system" ? "light" : state.theme === "light" ? "dark" : "system";
+    state.theme = state.theme === "system" ? "light" : state.theme === "light" ? "dark" : "system";
     applyTheme();
     scheduleSave(state);
     const nextLabel =
@@ -466,6 +1064,14 @@ function renderToolbar(): void {
     renderToolbar();
   });
   right.appendChild(themeBtn);
+
+  const helpBtn = document.createElement("button");
+  helpBtn.type = "button";
+  helpBtn.className = "wfb-tool-btn";
+  helpBtn.title = "단축키 도움말 (?)";
+  helpBtn.appendChild(createIcon("help-circle", 15));
+  helpBtn.addEventListener("click", toggleShortcutModal);
+  right.appendChild(helpBtn);
 
   const refreshBtn = document.createElement("button");
   refreshBtn.type = "button";
@@ -512,10 +1118,78 @@ function createBoardCallbacks(): FlowBoardCallbacks {
       if (!tab) return;
       tab.focusedCardPath = cardPath;
       tab.focusedItemPath = itemPath;
+      // [ID 6.6] 카드 헤더 클릭 등 일반 포커스 변경 시 이전 Shift 앵커와 다중 선택 초기화
+      state.selectionAnchorPath = itemPath;
+      if (state.selectedPaths.size > 0) {
+        state.selectedPaths.clear();
+        boardPanesEl
+          .querySelectorAll<HTMLElement>(".wfb-row.is-selected")
+          .forEach((el) => el.classList.remove("is-selected"));
+        renderFloatingBar();
+      }
       state.inspectedEntry = findEntryByPath(state, tab, itemPath);
-      // [ID 4.1.5] 마우스 클릭 시 scrollIntoView 비활성 -> 우측 끝 카드 클릭할 때 불필요한 가로 점프 방지
       applyFocusDom(boardPanesEl, tab, false);
       renderStatusBar(statusBarEl, state);
+    },
+    onSelectRowClick: (tabId, cardPath, entry, flatRows, modifiers) => {
+      const tab = state.tabs.find((t) => t.id === tabId);
+      if (!tab) return;
+
+      if (modifiers.shift) {
+        const anchor = state.selectionAnchorPath ?? tab.focusedItemPath ?? entry.path;
+        const aIdx = flatRows.findIndex((r) => r.entry.path === anchor);
+        const bIdx = flatRows.findIndex((r) => r.entry.path === entry.path);
+        state.selectedPaths.clear();
+        if (aIdx !== -1 && bIdx !== -1) {
+          const [start, end] = aIdx <= bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
+          for (let i = start; i <= end; i++) {
+            state.selectedPaths.add(flatRows[i].entry.path);
+          }
+        } else {
+          state.selectedPaths.add(entry.path);
+        }
+        state.selectionAnchorPath = anchor;
+        tab.focusedCardPath = cardPath;
+        tab.focusedItemPath = entry.path;
+        state.inspectedEntry = entry;
+        renderAll();
+        return;
+      }
+
+      if (modifiers.ctrl) {
+        // [ID 6.6] 단일 포커스(예비 선택) 상태에서 Cmd/Ctrl+클릭 시 기존 포커스 항목도 함께 다중 선택에 포함
+        if (
+          state.selectedPaths.size === 0 &&
+          tab.focusedItemPath &&
+          tab.focusedItemPath !== entry.path
+        ) {
+          state.selectedPaths.add(tab.focusedItemPath);
+        }
+        if (state.selectedPaths.has(entry.path)) {
+          state.selectedPaths.delete(entry.path);
+        } else {
+          state.selectedPaths.add(entry.path);
+        }
+        state.selectionAnchorPath = entry.path;
+        tab.focusedCardPath = cardPath;
+        tab.focusedItemPath = entry.path;
+        state.inspectedEntry = entry;
+        renderAll();
+        return;
+      }
+
+      const hadSelection = state.selectedPaths.size > 0;
+      state.selectedPaths.clear();
+      state.selectionAnchorPath = entry.path;
+      tab.focusedCardPath = cardPath;
+      tab.focusedItemPath = entry.path;
+      state.inspectedEntry = entry;
+      if (hadSelection) {
+        renderAll();
+      } else {
+        applyFocusDom(boardPanesEl, tab, false);
+        renderStatusBar(statusBarEl, state);
+      }
     },
     onUpdateCardSize: (cardPath, config) => {
       pushUndoSnapshot(state, "카드 크기 변경");
@@ -528,14 +1202,18 @@ function createBoardCallbacks(): FlowBoardCallbacks {
       scheduleSave(state);
       renderToolbar();
     },
-    onReorderFolderCard: (rootPath, fromCardPath, toCardPath) => {
-      reorderFolderCard(rootPath, fromCardPath, toCardPath);
-    },
     onTogglePinItem: (parentPath, itemPath) => {
       togglePinItem(parentPath, itemPath);
     },
-    onReorderPinnedItem: (parentPath, fromItemPath, toItemPath) => {
-      reorderPinnedItem(parentPath, fromItemPath, toItemPath);
+    onCommitInlineRename: (oldPath, newName) => {
+      void performRenameEntry(oldPath, newName);
+    },
+    onCancelInlineRename: () => {
+      state.renamingPath = null;
+      renderAll();
+    },
+    onContextMenu: (e, target) => {
+      handleContextMenu(e, target);
     },
   };
 }
@@ -548,6 +1226,8 @@ function renderAll(): void {
   renderTabBar(tabBarEl, state, {
     onSelectTab: (tabId) => {
       state.activeTabId = tabId;
+      state.selectedPaths.clear();
+      state.selectionAnchorPath = null;
       const active = getActiveTab(state);
       state.inspectedEntry = findEntryByPath(state, active, active?.focusedItemPath ?? null);
       scheduleSave(state);
@@ -627,7 +1307,7 @@ function renderAll(): void {
   });
 
   renderBoardPanes(boardPanesEl, state, createBoardCallbacks());
-
+  renderFloatingBar();
   renderStatusBar(statusBarEl, state);
 }
 
@@ -661,6 +1341,8 @@ async function navigateTab(tabId: string, rootPath: string, titleOverride?: stri
   tab.error = null;
   tab.focusedCardPath = null;
   tab.focusedItemPath = null;
+  state.selectedPaths.clear();
+  state.selectionAnchorPath = null;
   renderAll();
 
   try {
@@ -677,7 +1359,6 @@ async function navigateTab(tabId: string, rootPath: string, titleOverride?: stri
   syncDirectoryWatcher();
 }
 
-// [ID 3.9] 실시간 감시 이벤트 수신 시 포커스·스크롤·펼친 폴더를 유지한 채 백그라운드 무깜빡임 갱신
 async function refreshTabQuietly(tabId: string): Promise<void> {
   const tab = state.tabs.find((t) => t.id === tabId);
   if (!tab || tab.loading) return;
@@ -759,9 +1440,53 @@ async function toggleSubfolder(folderPath: string): Promise<void> {
 
 async function bootstrap(): Promise<void> {
   applyTheme();
+
+  // [ID 6.7] Pointer Events 기반 내부 드래그 엔진 바인딩 (초록 '+' 복사 커서 영구 제거 + Windows OLE 연계 대비)
+  bindPointerDrag(state, {
+    boardPanesEl,
+    onReorderFolderCard: (rootPath, fromOrderKey, toOrderKey, position) => {
+      reorderFolderCard(rootPath, fromOrderKey, toOrderKey, position);
+    },
+    onReorderPinnedItem: (parentPath, fromItemPath, toItemPath) => {
+      reorderPinnedItem(parentPath, fromItemPath, toItemPath);
+    },
+    onMoveItemsToFolder: (paths, destDir) => {
+      void performMoveItems(paths, destDir);
+    },
+    onExpandSubfolder: (folderPath) => {
+      if (!state.expandedSubfolders.has(folderPath)) {
+        void toggleSubfolder(folderPath);
+      }
+    },
+    onScrollWindowedCard: (tabId, cardPath, deltaRows) => {
+      const tab = state.tabs.find((t) => t.id === tabId);
+      const card = tab?.snapshot?.cards.find((c) => c.path === cardPath);
+      if (!tab || !card) return;
+      const paneEl = boardPanesEl.querySelector<HTMLElement>(
+        `.wfb-pane[data-tab-id="${CSS.escape(tabId)}"]`,
+      );
+      const cardEl = paneEl?.querySelector<HTMLElement>(
+        `.wfb-card[data-card-path="${CSS.escape(cardPath)}"]`,
+      );
+      if (!paneEl || !cardEl) return;
+      scrollCardWindowInPlace(
+        cardEl,
+        card,
+        tab,
+        paneEl.clientHeight || window.innerHeight - 100,
+        deltaRows,
+        state,
+        createBoardCallbacks(),
+      );
+    },
+  });
+
   bindKeyboardNavigation(state, {
     boardPanesEl,
-    onFocusUpdated: () => renderStatusBar(statusBarEl, state),
+    onFocusUpdated: () => {
+      renderFloatingBar();
+      renderStatusBar(statusBarEl, state);
+    },
     onOpenFilePath: (path) => void openItem(path),
     onEnterFolder: (tabId, folderPath, folderName, forceNewTab) =>
       enterFolder(tabId, folderPath, folderName, forceNewTab),
@@ -800,21 +1525,162 @@ async function bootstrap(): Promise<void> {
         createBoardCallbacks(),
       );
     },
-    onMoveFolderCardByDelta: (rootPath, cardPath, delta) =>
-      moveFolderCardByDelta(rootPath, cardPath, delta),
+    onMoveFolderCardByDelta: (rootPath, orderKey, delta) =>
+      moveFolderCardByDelta(rootPath, orderKey, delta),
     onTogglePinFocusedItem: (parentPath, itemPath) => togglePinItem(parentPath, itemPath),
     onOpenHighlightPalette: (anchorEl, targetPath) => {
-      highlightPalette.open(anchorEl, targetPath, state.highlights.get(targetPath) ?? null);
+      highlightPalette.open(
+        anchorEl,
+        targetPath,
+        state.highlights.get(targetPath) ?? null,
+        state.lastHighlightColor,
+      );
     },
-    onToggleBoldTarget: (targetPath) => toggleBold(targetPath),
+    onToggleBoldTarget: (targetPath) => toggleBold(resolveActionPaths(targetPath)),
     onUndo: () => {
-      const undone = popUndoSnapshot(state);
-      if (undone) {
-        showToast(`실행 취소: ${undone}`);
+      const snap = popUndoSnapshot(state);
+      if (!snap) return;
+      if (snap.revertMoves && snap.revertMoves.length > 0) {
+        void (async () => {
+          for (const mv of snap.revertMoves!) {
+            try {
+              await moveEntries([mv.currentPath], mv.originalParent);
+            } catch {
+              // 이미 수동 이동된 항목은 건너뜀
+            }
+          }
+          showToast(`실행 취소: ${snap.label}`);
+          await refreshVisibleTabs();
+        })();
+      } else {
+        showToast(`실행 취소: ${snap.label}`);
         renderAll();
       }
     },
-    onHandleOverlayKey: (e) => highlightPalette.handleKey(e),
+    onHandleOverlayKey: (e) => {
+      if (isShortcutModalOpen()) {
+        if (e.code === "Escape" || e.key === "?" || (e.shiftKey && e.code === "Slash")) {
+          e.preventDefault();
+          closeShortcutModal();
+          return true;
+        }
+        return true;
+      }
+      if (isContextMenuOpen() && e.code === "Escape") {
+        e.preventDefault();
+        closeContextMenu();
+        return true;
+      }
+      return highlightPalette.handleKey(e);
+    },
+    onFocusSearch: () => searchController.focusSearch(),
+    onToggleShortcutModal: () => toggleShortcutModal(),
+    onRangeSelect: (tabId, cardPath, anchorPath, focusPath) => {
+      const tab = state.tabs.find((t) => t.id === tabId);
+      const card = tab?.snapshot?.cards.find((c) => c.path === cardPath);
+      if (!tab || !card) return;
+      const flatRows = flattenCardRows(state, card);
+      const aIdx = flatRows.findIndex((r) => r.entry.path === anchorPath);
+      const bIdx = flatRows.findIndex((r) => r.entry.path === focusPath);
+      state.selectedPaths.clear();
+      if (aIdx !== -1 && bIdx !== -1) {
+        const [start, end] = aIdx <= bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
+        for (let i = start; i <= end; i++) {
+          state.selectedPaths.add(flatRows[i].entry.path);
+        }
+      }
+      state.selectionAnchorPath = anchorPath;
+      tab.focusedCardPath = cardPath;
+      tab.focusedItemPath = focusPath;
+      state.inspectedEntry = findEntryByPath(state, tab, focusPath);
+      renderAll();
+      applyFocusDom(boardPanesEl, tab, true);
+    },
+    onSelectAllInCard: (tabId, cardPath) => {
+      const tab = state.tabs.find((t) => t.id === tabId);
+      const card = tab?.snapshot?.cards.find((c) => c.path === cardPath);
+      if (!tab || !card) return;
+      const flatRows = flattenCardRows(state, card);
+      state.selectedPaths.clear();
+      for (const r of flatRows) state.selectedPaths.add(r.entry.path);
+      showToast(`${state.selectedPaths.size}개 항목 전체 선택`);
+      renderAll();
+    },
+    onClearTransientStates: () => {
+      let changed = false;
+      if (state.carry) {
+        state.carry = null;
+        showToast("항목 이동 취소됨");
+        changed = true;
+      }
+      if (state.selectedPaths.size > 0) {
+        state.selectedPaths.clear();
+        state.selectionAnchorPath = null;
+        changed = true;
+      }
+      if (state.clipboard?.mode === "cut") {
+        state.clipboard = null;
+        changed = true;
+      }
+      if (changed) renderAll();
+      return changed;
+    },
+    onCopySelected: () => {
+      const active = getActiveTab(state);
+      const paths = resolveActionPaths(active?.focusedItemPath ?? null);
+      if (paths.length === 0) return;
+      state.clipboard = { mode: "copy", paths };
+      showToast(`${paths.length}개 항목 복사됨 (Ctrl+V로 붙여넣기)`);
+      renderAll();
+    },
+    onCutSelected: () => {
+      const active = getActiveTab(state);
+      const paths = resolveActionPaths(active?.focusedItemPath ?? null);
+      if (paths.length === 0) return;
+      state.clipboard = { mode: "cut", paths };
+      showToast(`${paths.length}개 항목 잘라냄 (Ctrl+V로 이동)`);
+      renderAll();
+    },
+    onPasteToFocused: () => {
+      const dest = resolveFocusedTargetDir();
+      if (dest) void performPasteInto(dest);
+    },
+    onStartRename: (path) => {
+      state.renamingPath = path;
+      renderAll();
+    },
+    onNewFile: () => {
+      const dest = resolveFocusedTargetDir();
+      if (dest) promptNewFileIn(dest);
+    },
+    onNewFolder: () => {
+      const dest = resolveFocusedTargetDir();
+      if (dest) promptNewFolderIn(dest);
+    },
+    onTrashSelected: () => {
+      const active = getActiveTab(state);
+      const fallback = active?.focusedItemPath ?? active?.focusedCardPath ?? null;
+      const paths = resolveActionPaths(fallback);
+      if (paths.length > 0 && !(paths.length === 1 && paths[0] === active?.rootPath)) {
+        void performTrashPaths(paths);
+      }
+    },
+    onBulkFoldSubfolders: (expand) => {
+      void bulkFoldSubfolders(expand);
+    },
+    onStepCarry: (delta) => stepCarryMode(delta),
+    onCommitCarry: () => commitCarryMode(),
+    onMoveSelectedToCardIndex: (idx) => {
+      const active = getActiveTab(state);
+      if (!active?.snapshot) return;
+      const ordered = getOrderedCards(state, active.rootPath, active.snapshot.cards);
+      const targetCard = ordered[idx];
+      if (!targetCard) return;
+      const paths = resolveActionPaths(active.focusedItemPath);
+      if (paths.length > 0) {
+        void performMoveItems(paths, targetCard.path);
+      }
+    },
     onGoParent: () => {
       const active = getActiveTab(state);
       const parent = active?.snapshot?.parentPath;
@@ -864,7 +1730,6 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  // [ID 3.9] 실시간 파일시스템 변경 이벤트 수신 -> 영향받은 활성/보조 탭 즉시 무깜빡임 갱신
   await onFsChanged((watchedRoots) => {
     const active = getActiveTab(state);
     if (active && watchedRoots.includes(active.rootPath)) {
@@ -883,7 +1748,6 @@ async function bootstrap(): Promise<void> {
     state.favorites = [...state.basecamp.favorites];
   }
 
-  // [ID 7.1] 저장된 탭 복원 또는 첫 실행 시 바탕화면 고정 허브 탭 오픈
   if (persisted && Array.isArray(persisted.tabs) && persisted.tabs.length > 0) {
     for (const savedTab of persisted.tabs) {
       const tab = createTab(savedTab.rootPath, savedTab.title, savedTab.pinned);
@@ -907,7 +1771,6 @@ async function bootstrap(): Promise<void> {
     );
   }
 
-  // [ID 4.1] 창 높이·너비 변경 시 '대(1열 꽉참)' 줄 수 및 열 경계 리사이저 자동 재계산
   let resizeTimer: number | null = null;
   const ro = new ResizeObserver(() => {
     if (resizeTimer !== null) window.clearTimeout(resizeTimer);
@@ -918,7 +1781,6 @@ async function bootstrap(): Promise<void> {
   });
   ro.observe(boardPanesEl);
 
-  // [ID 7.2] 기동 3초 뒤 유휴 시점에 14일 유예 고아 경로 자동 정리(GC) 실행
   window.setTimeout(() => {
     void runOrphanGcIfDue(state);
   }, 3000);

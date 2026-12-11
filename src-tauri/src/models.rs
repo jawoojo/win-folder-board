@@ -59,3 +59,20 @@ pub struct BasecampInfo {
     pub default_root: String,
     pub platform: String,
 }
+
+// [ID 5.4] 보드 내 초고속 검색 결과 DTO
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub entry: FsEntry,
+    pub relative_path: String,
+    pub top_card_path: String,
+}
+
+// [ID 6.5] 이름 변경·이동 결과 매핑 (핀/형광펜/굵게 경로 자동 추적 + Ctrl+Z 복원용)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathRemap {
+    pub old_path: String,
+    pub new_path: String,
+}

@@ -4,8 +4,10 @@ use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-use crate::models::{BasecampInfo, BoardSnapshot, FolderCard, FsEntry, QuickPlace};
+use crate::fs_ops;
+use crate::models::{BasecampInfo, BoardSnapshot, FolderCard, FsEntry, PathRemap, QuickPlace, SearchHit};
 use crate::platform;
+use crate::search::SearchIndexState;
 use crate::storage;
 use crate::watcher::DirWatcherState;
 
@@ -279,4 +281,85 @@ pub fn save_persisted_state(json: String) -> Result<(), String> {
 #[tauri::command]
 pub fn find_missing_paths(paths: Vec<String>) -> Vec<String> {
     storage::find_missing_paths(paths)
+}
+
+// [ID 5.4] 현재 탭 루트 하위 1~5ms 초고속 검색 (부분일치 + 한글 초성 검색)
+#[tauri::command]
+pub fn search_in_board(
+    search_index: State<'_, SearchIndexState>,
+    root_path: String,
+    query: String,
+) -> Result<Vec<SearchHit>, String> {
+    search_index.search(&root_path, &query)
+}
+
+// [ID 6.5] 새 파일 생성
+#[tauri::command]
+pub fn create_new_file(
+    search_index: State<'_, SearchIndexState>,
+    parent_dir: String,
+    name: String,
+) -> Result<String, String> {
+    let created = fs_ops::create_new_file(&parent_dir, &name)?;
+    search_index.invalidate_all();
+    Ok(created)
+}
+
+// [ID 6.5] 새 폴더 생성
+#[tauri::command]
+pub fn create_new_folder(
+    search_index: State<'_, SearchIndexState>,
+    parent_dir: String,
+    name: String,
+) -> Result<String, String> {
+    let created = fs_ops::create_new_folder(&parent_dir, &name)?;
+    search_index.invalidate_all();
+    Ok(created)
+}
+
+// [ID 6.5] 파일·폴더 이름 바꾸기
+#[tauri::command]
+pub fn rename_entry(
+    search_index: State<'_, SearchIndexState>,
+    old_path: String,
+    new_name: String,
+) -> Result<PathRemap, String> {
+    let remap = fs_ops::rename_entry(&old_path, &new_name)?;
+    search_index.invalidate_all();
+    Ok(remap)
+}
+
+// [ID 6.5] 파일·폴더 안전 일괄 이동
+#[tauri::command]
+pub fn move_entries(
+    search_index: State<'_, SearchIndexState>,
+    paths: Vec<String>,
+    dest_dir: String,
+) -> Result<Vec<PathRemap>, String> {
+    let remaps = fs_ops::move_entries(&paths, &dest_dir)?;
+    search_index.invalidate_all();
+    Ok(remaps)
+}
+
+// [ID 6.5] 파일·폴더 안전 일괄 복사
+#[tauri::command]
+pub fn copy_entries(
+    search_index: State<'_, SearchIndexState>,
+    paths: Vec<String>,
+    dest_dir: String,
+) -> Result<Vec<String>, String> {
+    let created = fs_ops::copy_entries(&paths, &dest_dir)?;
+    search_index.invalidate_all();
+    Ok(created)
+}
+
+// [ID 6.5] OS 휴지통 안전 일괄 삭제
+#[tauri::command]
+pub fn trash_entries(
+    search_index: State<'_, SearchIndexState>,
+    paths: Vec<String>,
+) -> Result<usize, String> {
+    let count = fs_ops::trash_entries(&paths)?;
+    search_index.invalidate_all();
+    Ok(count)
 }

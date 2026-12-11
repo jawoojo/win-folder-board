@@ -86,7 +86,15 @@
 
 * {
   box-sizing: border-box;
+  /* [ID 4.0] macOS WKWebView(WebKit)은 -webkit- 접두사가 없으면 user-select: none을 무시하므로 반드시 병기 */
+  -webkit-user-select: none;
   user-select: none;
+}
+
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 html,
@@ -685,8 +693,8 @@ body.is-row-resizing {
   transition: opacity 130ms ease, transform 130ms ease, color 110ms ease;
 }
 
-.wfb-root-hover-zone:hover > .wfb-root-hover-grip,
-.wfb-card.is-root-card.is-focused > .wfb-root-hover-zone > .wfb-root-hover-grip {
+/* [ID 6.1.1] 직속 카드 0번 위치 드래그 손잡이는 오직 상단 여백 호버 시에만 노출 (포커스 상시 표시 금지) */
+.wfb-root-hover-zone:hover > .wfb-root-hover-grip {
   opacity: 1;
   pointer-events: auto;
   transform: scale(1);
@@ -1058,68 +1066,101 @@ body.is-row-resizing {
   color: var(--text-normal);
 }
 
-/* [ID 6.2] 7색 파스텔 형광펜 플로팅 팔레트 */
+/* [ID 6.2] 7색 파스텔 형광펜 플로팅 팔레트 (obsidian-plugin-styles.css [ID 6.7.23] 픽셀 동일 이식) */
 .wfb-hl-palette {
   position: fixed;
-  z-index: 900;
+  z-index: 1200;
   display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 5px 7px;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px 6px;
   background: var(--bg-primary);
-  border: 1px solid var(--border-subtle);
-  border-radius: 9px;
+  border: 1px solid var(--border-focus-card);
+  border-radius: var(--radius-m);
   box-shadow: var(--shadow-popover);
 }
 
+.wfb-hl-palette-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .wfb-hl-swatch {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 6px;
-  border: 1px solid transparent;
-  border-radius: 5px;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1.5px solid transparent;
   background: transparent;
   cursor: pointer;
+  color: var(--text-normal);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  transition: transform 90ms ease, border-color 90ms ease, background-color 90ms ease;
 }
 
 .wfb-hl-swatch:hover {
-  background: var(--bg-hover);
+  transform: translateY(-1px);
+  border-color: var(--border-focus-card);
 }
 
-.wfb-hl-swatch.is-selected {
-  border-color: var(--border-focus-row);
-  background: var(--bg-active);
+.wfb-hl-swatch.is-cursor {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 1px var(--interactive-accent);
 }
 
-.wfb-hl-dot {
-  width: 13px;
-  height: 13px;
+.wfb-hl-swatch.is-current::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
-  border: 1px solid rgba(24, 24, 27, 0.14);
+  background: var(--text-normal);
+  opacity: 0.75;
 }
 
-.wfb-hl-key {
+.wfb-hl-swatch.is-gray {
+  background-color: color-mix(in srgb, var(--text-normal) 17%, transparent);
+}
+.wfb-hl-swatch.is-yellow {
+  background-color: rgba(234, 179, 8, 0.36);
+}
+.wfb-hl-swatch.is-green {
+  background-color: rgba(34, 197, 94, 0.32);
+}
+.wfb-hl-swatch.is-blue {
+  background-color: rgba(59, 130, 246, 0.32);
+}
+.wfb-hl-swatch.is-purple {
+  background-color: rgba(168, 85, 247, 0.32);
+}
+.wfb-hl-swatch.is-pink {
+  background-color: rgba(236, 72, 153, 0.32);
+}
+.wfb-hl-swatch.is-orange {
+  background-color: rgba(249, 115, 22, 0.34);
+}
+.wfb-hl-swatch.is-clear {
+  background-color: var(--bg-secondary);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+}
+.wfb-hl-swatch.is-clear.is-cursor {
+  border-color: var(--interactive-accent);
+}
+
+.wfb-hl-palette-hint {
   font-size: 10.5px;
   color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-}
-
-.wfb-hl-clear {
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-secondary);
-  color: var(--text-muted);
-  font-size: 11px;
-  font-family: inherit;
-  padding: 2px 7px;
-  border-radius: 5px;
-  cursor: pointer;
-  margin-left: 2px;
-}
-
-.wfb-hl-clear:hover {
-  background: var(--bg-hover);
-  color: var(--text-normal);
+  text-align: center;
+  white-space: nowrap;
 }
 
 .wfb-row-date {
@@ -1197,4 +1238,436 @@ body.is-row-resizing {
 
 *:hover::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb-hover);
+}
+
+
+/* [ID 5.4] 보드 내 초고속 검색 드롭다운 팝오버 */
+.wfb-search-dropdown {
+  position: fixed;
+  z-index: 960;
+  max-height: 420px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-popover);
+  overflow: hidden;
+}
+
+.wfb-search-meta {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--text-faint);
+  border-bottom: 1px solid var(--border-faint);
+  background: var(--bg-secondary);
+}
+
+.wfb-search-list {
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.wfb-search-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+
+.wfb-search-item.is-selected {
+  background: var(--bg-focused-row);
+}
+
+.wfb-search-icon {
+  color: var(--icon-muted);
+}
+
+.wfb-search-item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.wfb-search-item-name {
+  font-size: 12.8px;
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wfb-search-item-name.is-dir {
+  color: var(--folder-accent);
+  font-weight: 500;
+}
+
+.wfb-search-item-rel {
+  font-size: 11px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wfb-search-item-date {
+  font-size: 11px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+/* [ID 6.6 / 6.7] 다중 선택 · 잘라내기 · 드롭 하이라이트 · 들고 이동 */
+.wfb-row.is-selected {
+  background: rgba(75, 123, 184, 0.14);
+}
+
+.wfb-row.is-selected.is-focused {
+  background: rgba(75, 123, 184, 0.19);
+  box-shadow: inset 0 0 0 1px var(--border-focus-row);
+}
+
+.wfb-row.is-cut {
+  opacity: 0.45;
+}
+
+.wfb-card.is-reorder-before {
+  box-shadow: 0 -2px 0 0 var(--interactive-accent);
+}
+
+.wfb-card.is-reorder-after {
+  box-shadow: 0 2px 0 0 var(--interactive-accent);
+}
+
+.wfb-card.is-drag-over,
+.wfb-card.is-carry-target {
+  background: var(--bg-card-focus) !important;
+  border-color: var(--border-focus-row) !important;
+  box-shadow: inset 0 0 0 1px var(--border-focus-card);
+}
+
+/* [ID 6.7] 펼쳐진 하위 폴더 통합 둥근 블록 테두리 강조 (obsidian-plugin-styles.css [ID 6.7.32] 동일) */
+.wfb-row.is-drop-sub-single,
+.wfb-row.is-drop-sub-start,
+.wfb-row.is-drop-sub-mid,
+.wfb-row.is-drop-sub-end {
+  --wfb-drop-sub-ring: rgba(75, 123, 184, 0.72);
+  background: rgba(75, 123, 184, 0.11);
+  color: var(--text-normal);
+}
+
+.wfb-row.is-drop-sub-single {
+  border-radius: var(--radius-s);
+  box-shadow: inset 0 0 0 1.5px var(--wfb-drop-sub-ring);
+}
+
+.wfb-row.is-drop-sub-start {
+  border-radius: 6px 6px 0 0;
+  box-shadow:
+    inset 1.5px 0 0 0 var(--wfb-drop-sub-ring),
+    inset -1.5px 0 0 0 var(--wfb-drop-sub-ring),
+    inset 0 1.5px 0 0 var(--wfb-drop-sub-ring);
+}
+
+.wfb-row.is-drop-sub-mid {
+  border-radius: 0;
+  box-shadow:
+    inset 1.5px 0 0 0 var(--wfb-drop-sub-ring),
+    inset -1.5px 0 0 0 var(--wfb-drop-sub-ring);
+}
+
+.wfb-row.is-drop-sub-end {
+  border-radius: 0 0 6px 6px;
+  box-shadow:
+    inset 1.5px 0 0 0 var(--wfb-drop-sub-ring),
+    inset -1.5px 0 0 0 var(--wfb-drop-sub-ring),
+    inset 0 -1.5px 0 0 var(--wfb-drop-sub-ring);
+}
+
+.wfb-inline-rename {
+  flex: 1;
+  min-width: 60px;
+  height: 21px;
+  padding: 0 5px;
+  border: 1px solid var(--border-focus-row);
+  border-radius: 4px;
+  background: var(--bg-primary);
+  color: var(--text-normal);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  user-select: text;
+}
+
+/* [ID 6.6 / 6.7] 다중 선택 · 들고 이동 플로팅 바 */
+.wfb-floating-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 34px;
+  transform: translateX(-50%);
+  z-index: 920;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-focus-card);
+  box-shadow: var(--shadow-popover);
+  font-size: 12px;
+  color: var(--text-normal);
+}
+
+.wfb-floating-bar.is-hidden {
+  display: none;
+}
+
+.wfb-floating-bar.is-carry {
+  border-color: var(--interactive-accent);
+  font-weight: 500;
+}
+
+.wfb-floating-count {
+  font-weight: 600;
+}
+
+/* [ID 6.3] 0ms 하이브리드 우클릭 컨텍스트 메뉴 */
+.wfb-context-menu {
+  position: fixed;
+  z-index: 980;
+  min-width: 216px;
+  padding: 5px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wfb-ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 9px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-normal);
+  font-size: 12.5px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wfb-ctx-item:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.wfb-ctx-item:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.wfb-ctx-item .wfb-svg-icon {
+  color: var(--text-muted);
+}
+
+.wfb-ctx-item.is-danger {
+  color: #dc2626;
+}
+
+.wfb-ctx-item.is-danger .wfb-svg-icon {
+  color: #dc2626;
+}
+
+.wfb-ctx-label {
+  flex: 1;
+}
+
+.wfb-ctx-shortcut {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-left: 12px;
+}
+
+/* [ID 6.5 / 6.8] 경량 모달 (새 파일/폴더 입력 & ? 단축키 치트시트) */
+.wfb-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 990;
+  background: rgba(15, 23, 42, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wfb-modal-dialog {
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wfb-modal-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.wfb-modal-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-focus-card);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-normal);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  user-select: text;
+}
+
+.wfb-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.wfb-btn-secondary,
+.wfb-btn-primary {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.wfb-btn-secondary {
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.wfb-btn-secondary:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.wfb-btn-primary {
+  border: 1px solid transparent;
+  background: var(--text-normal);
+  color: var(--bg-primary);
+  font-weight: 500;
+}
+
+.wfb-shortcut-dialog {
+  width: 780px;
+  max-width: calc(100vw - 36px);
+  max-height: calc(100vh - 64px);
+  padding: 16px 18px;
+  border-radius: 10px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.wfb-shortcut-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wfb-shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.wfb-shortcut-group-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-faint);
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-faint);
+}
+
+.wfb-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+}
+
+.wfb-kbd {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-normal);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.wfb-shortcut-desc {
+  color: var(--text-muted);
+  text-align: right;
+  font-size: 11.5px;
+}
+
+
+/* [ID 6.7] Pointer Events 커스텀 내부 드래그 커서 & 고스트 배지 */
+body.is-pointer-dragging,
+body.is-pointer-dragging * {
+  cursor: grabbing !important;
+}
+
+.wfb-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 995;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-focus-card);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-normal);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.94;
+}
+
+.wfb-drag-ghost .wfb-svg-icon {
+  color: var(--icon-muted);
 }

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { BasecampInfo, BoardSnapshot, FsEntry } from "../types";
+import type { BasecampInfo, BoardSnapshot, FsEntry, PathRemap, SearchHit } from "../types";
 
 // [ID 3.0] Tauri 런타임 감지 -> 일반 브라우저(vite dev 단독 미리보기)에서도 크래시 없이 UI 점검 가능
 export function isTauriRuntime(): boolean {
@@ -129,4 +129,46 @@ export async function savePersistedStateRaw(json: string): Promise<void> {
 export async function findMissingPaths(paths: string[]): Promise<string[]> {
   if (!isTauriRuntime() || paths.length === 0) return [];
   return invoke<string[]>("find_missing_paths", { paths });
+}
+
+// [ID 5.4] 현재 탭 루트 하위 1~5ms 초고속 검색 (부분일치 + 한글 초성 매칭)
+export async function searchInBoard(rootPath: string, query: string): Promise<SearchHit[]> {
+  if (!isTauriRuntime() || !query.trim()) return [];
+  return invoke<SearchHit[]>("search_in_board", { rootPath, query });
+}
+
+// [ID 6.5] 새 파일 생성
+export async function createNewFile(parentDir: string, name: string): Promise<string> {
+  if (!isTauriRuntime()) return `${parentDir}/${name}`;
+  return invoke<string>("create_new_file", { parentDir, name });
+}
+
+// [ID 6.5] 새 폴더 생성
+export async function createNewFolder(parentDir: string, name: string): Promise<string> {
+  if (!isTauriRuntime()) return `${parentDir}/${name}`;
+  return invoke<string>("create_new_folder", { parentDir, name });
+}
+
+// [ID 6.5] 파일·폴더 이름 바꾸기
+export async function renameEntry(oldPath: string, newName: string): Promise<PathRemap> {
+  if (!isTauriRuntime()) return { oldPath, newPath: oldPath };
+  return invoke<PathRemap>("rename_entry", { oldPath, newName });
+}
+
+// [ID 6.5] 파일·폴더 안전 일괄 이동
+export async function moveEntries(paths: string[], destDir: string): Promise<PathRemap[]> {
+  if (!isTauriRuntime() || paths.length === 0) return [];
+  return invoke<PathRemap[]>("move_entries", { paths, destDir });
+}
+
+// [ID 6.5] 파일·폴더 안전 일괄 복사
+export async function copyEntries(paths: string[], destDir: string): Promise<string[]> {
+  if (!isTauriRuntime() || paths.length === 0) return [];
+  return invoke<string[]>("copy_entries", { paths, destDir });
+}
+
+// [ID 6.5] OS 기본 휴지통 안전 일괄 삭제
+export async function trashEntries(paths: string[]): Promise<number> {
+  if (!isTauriRuntime() || paths.length === 0) return 0;
+  return invoke<number>("trash_entries", { paths });
 }

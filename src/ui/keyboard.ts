@@ -1,5 +1,5 @@
 import type { AppState } from "../state/store";
-import { findEntryByPath, getActiveTab } from "../state/store";
+import { findEntryByPath, flattenCardRows, getActiveTab, getOrderedCards } from "../state/store";
 import type { TabState } from "../types";
 
 export interface FocusTarget {
@@ -16,12 +16,28 @@ export interface KeyboardActions {
   onToggleSubfolder: (folderPath: string) => void;
   onToggleCardHeightLock: (cardPath: string) => void;
   onScrollCardWindow: (tabId: string, cardPath: string, deltaRows: number) => boolean;
-  onMoveFolderCardByDelta: (rootPath: string, cardPath: string, delta: number) => void;
+  onMoveFolderCardByDelta: (rootPath: string, orderKey: string, delta: number) => void;
   onTogglePinFocusedItem: (parentPath: string, itemPath: string) => void;
   onOpenHighlightPalette: (anchorEl: HTMLElement | null, targetPath: string) => void;
   onToggleBoldTarget: (targetPath: string) => void;
   onUndo: () => void;
   onHandleOverlayKey: (e: KeyboardEvent) => boolean;
+  onFocusSearch: () => void;
+  onToggleShortcutModal: () => void;
+  onRangeSelect: (tabId: string, cardPath: string, anchorPath: string, focusPath: string) => void;
+  onSelectAllInCard: (tabId: string, cardPath: string) => void;
+  onClearTransientStates: () => boolean;
+  onCopySelected: () => void;
+  onCutSelected: () => void;
+  onPasteToFocused: () => void;
+  onStartRename: (path: string) => void;
+  onNewFile: () => void;
+  onNewFolder: () => void;
+  onTrashSelected: () => void;
+  onBulkFoldSubfolders: (expand: boolean) => void;
+  onStepCarry: (delta: number) => void;
+  onCommitCarry: () => void;
+  onMoveSelectedToCardIndex: (idx: number) => void;
   onGoParent: () => void;
   onRefresh: () => void;
   onToggleSidebar: () => void;
@@ -56,7 +72,6 @@ function getCardTargets(cardEl: HTMLElement): FocusTarget[] {
 }
 
 // [ID 5.3] O(1) DOM 포커스 타겟 갱신 -> 방향키 이동 시 보드 전체 재렌더링 없이 포커스 클래스만 교체
-// -> 마우스 클릭 시에는 shouldScrollIntoView=false로 호출해 오른쪽 가장자리 카드 클릭 시 불필요한 화면 점프 방지
 export function applyFocusDom(boardPanesEl: HTMLElement, tab: TabState, shouldScrollIntoView = true): void {
   const pane = getActivePaneEl(boardPanesEl, tab.id);
   if (!pane) return;
@@ -92,9 +107,6 @@ export function applyFocusDom(boardPanesEl: HTMLElement, tab: TabState, shouldSc
   }
 }
 
-// [ID 5.3] 다단 분할(break-inside: auto) 대응 시각 열 클러스터링
-// -> 카드 전체 rect가 아니라 개별 포커스 항목(.wfb-card-header / .wfb-row)의 실제 x좌표로 열을 묶어
-// -> 한 카드가 2열에 걸쳐 잘려 있어도 좌/우 방향키가 자연스럽게 이동하고 양 끝 열에서 정확히 정지함
 interface VisualColumnItem {
   el: HTMLElement;
   target: FocusTarget;
@@ -163,6 +175,15 @@ function ensureInitialFocus(pane: HTMLElement, tab: TabState): boolean {
 function setFocus(state: AppState, tab: TabState, target: FocusTarget, actions: KeyboardActions): void {
   tab.focusedCardPath = target.cardPath;
   tab.focusedItemPath = target.itemPath;
+  // [ID 6.6] 일반 포커스 이동 시 이전 Shift 다중 선택과 앵커를 즉시 초기화 -> 다음 Shift 선택이 새 위치부터 시작되게 보장
+  state.selectionAnchorPath = target.itemPath;
+  if (state.selectedPaths.size > 0) {
+    state.selectedPaths.clear();
+    const pane = getActivePaneEl(actions.boardPanesEl, tab.id);
+    pane?.querySelectorAll<HTMLElement>(".wfb-row.is-selected").forEach((el) => {
+      el.classList.remove("is-selected");
+    });
+  }
   state.inspectedEntry = findEntryByPath(state, tab, target.itemPath);
   applyFocusDom(actions.boardPanesEl, tab);
   actions.onFocusUpdated(tab);
@@ -170,8 +191,17 @@ function setFocus(state: AppState, tab: TabState, target: FocusTarget, actions: 
 
 // [ID 5.2] 한글 IME 무관 물리 키코드(e.code) 기반 키보드 퍼스트 내비게이션 바인딩
 export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions): void {
+  // [ID 6.7] Alt 들고 이동 중 Alt 키를 떼면 대상 폴더에 즉시 드롭
+  window.addEventListener("keyup", (e) => {
+    if ((e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight") && state.carry) {
+      actions.onCommitCarry();
+    }
+  });
+
   window.addEventListener("keydown", (e) => {
-    // 플로팅 팔레트 등 오버레이가 열려 있으면 우선 처리
+    if (e.isComposing) return;
+
+    // 플로팅 팔레트 / 모달 등 오버레이 최우선 처리
     if (actions.onHandleOverlayKey(e)) {
       return;
     }
@@ -189,10 +219,56 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
 
     const mod = e.ctrlKey || e.metaKey;
 
+    // [ID 6.8] ? 키 -> 단축키 치트시트 모달 토글
+    if (!mod && !e.altKey && (e.key === "?" || (e.shiftKey && e.code === "Slash"))) {
+      e.preventDefault();
+      actions.onToggleShortcutModal();
+      return;
+    }
+
+    // [ID 5.4] / 또는 Ctrl/⌘+F -> 상단 보드 내 초고속 검색창 즉시 포커스
+    if ((!mod && !e.altKey && !e.shiftKey && e.code === "Slash") || (mod && !e.altKey && e.code === "KeyF")) {
+      e.preventDefault();
+      actions.onFocusSearch();
+      return;
+    }
+
+    // [ID 6.6 / 6.7] Esc -> 들고 이동 취소 · 다중 선택 해제 · 잘라내기 클립보드 초기화
+    if (e.code === "Escape") {
+      if (actions.onClearTransientStates()) {
+        e.preventDefault();
+      }
+      return;
+    }
+
     // [ID 6.4] 통합 Ctrl/⌘+Z 실행 취소
     if (mod && !e.shiftKey && !e.altKey && e.code === "KeyZ") {
       e.preventDefault();
       actions.onUndo();
+      return;
+    }
+
+    // [ID 6.6] Ctrl/⌘ + C / X / V 복사·잘라내기·붙여넣기
+    if (mod && !e.altKey && !e.shiftKey && e.code === "KeyC") {
+      e.preventDefault();
+      actions.onCopySelected();
+      return;
+    }
+    if (mod && !e.altKey && !e.shiftKey && e.code === "KeyX") {
+      e.preventDefault();
+      actions.onCutSelected();
+      return;
+    }
+    if (mod && !e.altKey && !e.shiftKey && e.code === "KeyV") {
+      e.preventDefault();
+      actions.onPasteToFocused();
+      return;
+    }
+
+    // [ID 6.5] Delete 또는 Ctrl/⌘+Backspace -> OS 휴지통 안전 삭제
+    if (e.code === "Delete" || (mod && e.code === "Backspace")) {
+      e.preventDefault();
+      actions.onTrashSelected();
       return;
     }
 
@@ -227,7 +303,7 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       actions.onRefresh();
       return;
     }
-    if (!mod && !e.altKey && e.code === "KeyM") {
+    if (!mod && !e.altKey && !e.shiftKey && e.code === "KeyM") {
       e.preventDefault();
       actions.onToggleCompactDate();
       return;
@@ -238,6 +314,21 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
+    // [ID 6.5] N / Shift+N -> 포커스 폴더에 새 파일 / 새 폴더 생성
+    if (!mod && !e.altKey && e.code === "KeyN") {
+      e.preventDefault();
+      if (e.shiftKey) actions.onNewFolder();
+      else actions.onNewFile();
+      return;
+    }
+
+    // [ID 6.8] [ / ] -> 포커스 폴더 하위(또는 전체) 일괄 접기/펼치기
+    if (!mod && !e.altKey && (e.code === "BracketLeft" || e.code === "BracketRight")) {
+      e.preventDefault();
+      actions.onBulkFoldSubfolders(e.code === "BracketRight");
+      return;
+    }
+
     const tab = getActiveTab(state);
     if (!tab) return;
     const pane = getActivePaneEl(actions.boardPanesEl, tab.id);
@@ -245,6 +336,52 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
 
     const cards = Array.from(pane.querySelectorAll<HTMLElement>(".wfb-card"));
     if (cards.length === 0) return;
+
+    // [ID 6.6] Ctrl/⌘ + A -> 현재 포커스 카드 전체 항목 선택
+    if (mod && !e.altKey && !e.shiftKey && e.code === "KeyA") {
+      if (tab.focusedCardPath) {
+        e.preventDefault();
+        actions.onSelectAllInCard(tab.id, tab.focusedCardPath);
+      }
+      return;
+    }
+
+    // [ID 6.5] F2 / R -> 제자리 인라인 이름 바꾸기
+    if (
+      (!mod && !e.altKey && !e.shiftKey && e.code === "F2") ||
+      (!mod && !e.altKey && !e.shiftKey && e.code === "KeyR")
+    ) {
+      const targetPath = tab.focusedItemPath ?? tab.focusedCardPath;
+      if (targetPath) {
+        const cardEl = pane.querySelector<HTMLElement>(
+          `.wfb-card[data-card-path="${CSS.escape(tab.focusedCardPath ?? "")}"]`,
+        );
+        if (tab.focusedItemPath === null && cardEl?.dataset.isRootFiles === "1") return;
+        e.preventDefault();
+        actions.onStartRename(targetPath);
+      }
+      return;
+    }
+
+    // [ID 6.7] Alt + 1~9 -> 선택/포커스 항목을 N번째 카드로 원키 즉시 이동
+    if (!mod && e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+      e.preventDefault();
+      actions.onMoveSelectedToCardIndex(Number(e.code.slice(5)) - 1);
+      return;
+    }
+
+    // [ID 6.7] Alt + 방향키 -> 항목 들고 이동 (Carry Mode, Alt 키를 떼면 드롭)
+    if (
+      !mod &&
+      e.altKey &&
+      !e.shiftKey &&
+      (e.code === "ArrowLeft" || e.code === "ArrowRight" || e.code === "ArrowUp" || e.code === "ArrowDown")
+    ) {
+      e.preventDefault();
+      const delta = e.code === "ArrowRight" || e.code === "ArrowDown" ? 1 : -1;
+      actions.onStepCarry(delta);
+      return;
+    }
 
     // [ID 6.1 / 6.1.1] Shift + ←/→ -> 포커스된 카드(직속 파일 카드 포함) 순서 1칸 좌/우 이동
     if (!mod && !e.altKey && e.shiftKey && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
@@ -265,6 +402,32 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
+    // [ID 6.6] Shift + ↑/↓ -> 카드 내 범위 다중 선택 확장/축소
+    if (!mod && !e.altKey && e.shiftKey && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
+      if (!tab.focusedCardPath || !tab.snapshot) return;
+      const ordered = getOrderedCards(state, tab.rootPath, tab.snapshot.cards);
+      const cardObj = ordered.find((c) => c.path === tab.focusedCardPath);
+      if (!cardObj) return;
+      const flatRows = flattenCardRows(state, cardObj);
+      if (flatRows.length === 0) return;
+
+      e.preventDefault();
+      const curIdx = tab.focusedItemPath
+        ? flatRows.findIndex((r) => r.entry.path === tab.focusedItemPath)
+        : 0;
+      const safeCur = curIdx === -1 ? 0 : curIdx;
+      const step = e.code === "ArrowDown" ? 1 : -1;
+      const nextIdx = Math.max(0, Math.min(flatRows.length - 1, safeCur + step));
+      // [ID 6.6] 다중 선택이 비어 있으면 현재 포커스 항목을 새 앵커로 사용 (이전 카드/이전 선택 잔류 방지)
+      const anchorPath =
+        state.selectedPaths.size > 0 && state.selectionAnchorPath
+          ? state.selectionAnchorPath
+          : flatRows[safeCur].entry.path;
+      const nextPath = flatRows[nextIdx].entry.path;
+      actions.onRangeSelect(tab.id, cardObj.path, anchorPath, nextPath);
+      return;
+    }
+
     // [ID 6.2] P 키 -> 현재 포커스된 파일/하위폴더 상단 핀 고정 토글
     if (!mod && !e.altKey && !e.shiftKey && e.code === "KeyP") {
       if (tab.focusedItemPath) {
@@ -280,7 +443,7 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 6.2] = 키 -> 7색 파스텔 형광펜 플로팅 팔레트 오픈 (파일 및 폴더 카드 모두 지원)
+    // [ID 6.2] = 키 -> 7색 파스텔 형광펜 플로팅 팔레트 오픈
     if (!mod && !e.altKey && !e.shiftKey && e.code === "Equal") {
       const targetPath = tab.focusedItemPath ?? tab.focusedCardPath;
       if (targetPath) {
@@ -296,7 +459,7 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 6.2] Ctrl/⌘ + B 또는 * (Shift+8 / NumpadMultiply) -> 굵게(Bold) 토글
+    // [ID 6.2] Ctrl/⌘ + B 또는 * -> 굵게(Bold) 토글
     const isBoldKey =
       (mod && !e.altKey && e.code === "KeyB") ||
       (!mod && !e.altKey && (e.key === "*" || e.code === "NumpadMultiply"));
@@ -358,7 +521,7 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 5.2] ← / → 방향키: 시각적 열 이동 + 양 끝 열 경계 정지(무순환, 다단 분할 카드 지원)
+    // [ID 5.2] ← / → 방향키: 시각적 열 이동 + 양 끝 열 경계 정지(무순환)
     if (!mod && !e.altKey && !e.shiftKey && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
       e.preventDefault();
       if (ensureInitialFocus(pane, tab)) {
@@ -393,7 +556,7 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 5.2] ↑ / ↓, Ctrl+↑/↓, PgUp/PgDn, U/D -> 카드 내 항목 이동 + 가상 윈도우 자동 스크롤 + 인접 카드 넘김
+    // [ID 5.2] ↑ / ↓, Ctrl+↑/↓, PgUp/PgDn, U/D
     const isUp = e.code === "ArrowUp";
     const isDown = e.code === "ArrowDown";
     const isPageUp = e.code === "PageUp" || (!mod && !e.altKey && !e.shiftKey && e.code === "KeyU");
@@ -448,7 +611,6 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       const hasHeader = curTargets[0]?.itemPath === null;
       const firstRowIdx = hasHeader ? 1 : 0;
 
-      // [ID 4.1.3] 가상 윈도우 카드 상/하단 경계에서 숨겨진 행이 남아 있으면 자동 스크롤
       if (isWindowed && step > 0 && curTargetIdx === curTargets.length - 1) {
         if (actions.onScrollCardWindow(tab.id, curCardPath, 1)) {
           const refreshed = getCardTargets(curCardEl);
@@ -480,7 +642,7 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 5.2] Enter -> 파일은 즉시 기본 앱 실행, 폴더 헤더/하위폴더는 해당 폴더 진입 (Ctrl+Enter 새 탭)
+    // [ID 5.2] Enter -> 파일 기본 앱 실행 / 폴더 진입
     if (e.code === "Enter" && !e.altKey) {
       if (!tab.focusedCardPath) return;
       e.preventDefault();
@@ -490,12 +652,7 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
           `.wfb-card[data-card-path="${CSS.escape(tab.focusedCardPath)}"]`,
         );
         if (cardEl && cardEl.dataset.isRootFiles !== "1") {
-          actions.onEnterFolder(
-            tab.id,
-            tab.focusedCardPath,
-            cardEl.dataset.cardName ?? "폴더",
-            mod,
-          );
+          actions.onEnterFolder(tab.id, tab.focusedCardPath, cardEl.dataset.cardName ?? "폴더", mod);
         }
         return;
       }
@@ -506,19 +663,14 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       if (!rowEl) return;
 
       if (rowEl.dataset.isDir === "1") {
-        actions.onEnterFolder(
-          tab.id,
-          tab.focusedItemPath,
-          rowEl.dataset.itemName ?? "폴더",
-          mod,
-        );
+        actions.onEnterFolder(tab.id, tab.focusedItemPath, rowEl.dataset.itemName ?? "폴더", mod);
       } else {
         actions.onOpenFilePath(tab.focusedItemPath);
       }
       return;
     }
 
-    // [ID 5.2] Space -> 폴더 헤더 접기/펼치기, 하위폴더 행 인라인 펼침/접기
+    // [ID 5.2] Space -> 폴더 헤더 / 하위 폴더 접기·펼치기
     if (e.code === "Space" && !mod && !e.altKey) {
       if (!tab.focusedCardPath) return;
       e.preventDefault();

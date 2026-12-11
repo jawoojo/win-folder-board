@@ -38,7 +38,7 @@ export const HIGHLIGHT_PALETTE: Array<{
   { id: "orange", key: "7", label: "주황", swatch: "#fed7aa" },
 ];
 
-// [ID 6.4] 통합 Ctrl+Z 실행 취소 스냅샷 (메타데이터 조작 일괄 복원)
+// [ID 6.4] 통합 Ctrl+Z 실행 취소 스냅샷 (메타데이터 조작 + 파일 이동 되돌리기 통합 지원)
 export interface UndoSnapshot {
   label: string;
   folderOrder: Record<string, string[]>;
@@ -46,6 +46,21 @@ export interface UndoSnapshot {
   pinnedItems: Record<string, string[]>;
   highlights: Record<string, HighlightColor>;
   boldItems: string[];
+  // [ID 6.5] 파일 이동 실행 취소용 역이동 매핑 (newPath -> 원래 부모 폴더)
+  revertMoves?: Array<{ currentPath: string; originalParent: string }>;
+}
+
+// [ID 6.6] 보드 내 복사/잘라내기 클립보드 상태
+export interface ClipboardState {
+  mode: "copy" | "cut";
+  paths: string[];
+}
+
+// [ID 6.7] Alt+방향키 들고 이동(Carry Mode) 상태
+export interface CarryState {
+  paths: string[];
+  targetCardPath: string;
+  targetCardName: string;
 }
 
 // [ID 5.1] 앱 전역 UI 상태 저장소 (Vanilla TS 경량 단일 스토어)
@@ -99,6 +114,15 @@ export interface AppState {
   collapsedCards: Set<string>;
   // [ID 4.1.3] Flow 가상 윈도우 스크롤 오프셋 (`tabId::cardPath` -> 시작 행 인덱스)
   cardWindowOffsets: Map<string, number>;
+  // [ID 6.6] 다중 선택 집합 (예비 포커스와 분리하여 단일 이동 시 화면 깔끔 유지)
+  selectedPaths: Set<string>;
+  selectionAnchorPath: string | null;
+  // [ID 6.6] 보드 내 복사·잘라내기 클립보드
+  clipboard: ClipboardState | null;
+  // [ID 6.7] Alt+방향키 들고 이동 상태
+  carry: CarryState | null;
+  // [ID 6.5] 현재 인라인 이름 바꾸기 중인 경로
+  renamingPath: string | null;
 }
 
 let tabCounter = 1;
@@ -147,6 +171,11 @@ export function createInitialState(): AppState {
     expandedSubfolders: new Map(),
     collapsedCards: new Set(),
     cardWindowOffsets: new Map(),
+    selectedPaths: new Set(),
+    selectionAnchorPath: null,
+    clipboard: null,
+    carry: null,
+    renamingPath: null,
   };
 }
 
