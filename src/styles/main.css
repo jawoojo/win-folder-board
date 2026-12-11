@@ -1,0 +1,500 @@
+/* [ID 4.0] Win Folder Board — 옵시디언급 미니멀 디자인 토큰 & Flow 보드 스타일 */
+:root {
+  --bg-canvas: #fafafa;
+  --bg-surface: #ffffff;
+  --bg-tabbar: #f1f2f5;
+  --bg-sidebar: #f6f7f9;
+  --bg-hover: rgba(15, 23, 42, 0.055);
+  --bg-active: rgba(59, 130, 246, 0.11);
+  --bg-card-focus: rgba(59, 130, 246, 0.045);
+
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-guide: rgba(15, 23, 42, 0.11);
+  --border-focus: rgba(59, 130, 246, 0.42);
+
+  --text-primary: #18181b;
+  --text-secondary: #52525b;
+  --text-muted: #8a8f98;
+  --accent: #2563eb;
+
+  --font-sans: "Pretendard Variable", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --radius-sm: 5px;
+  --radius-md: 8px;
+}
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+.wfb-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+}
+
+/* [ID 4.3] 상단 브라우저형 탭 바 */
+.wfb-tabbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  padding: 4px 8px 0;
+  background: var(--bg-tabbar);
+  border-bottom: 1px solid var(--border-subtle);
+  gap: 8px;
+}
+
+.wfb-tab-list {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  overflow-x: auto;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.wfb-tab {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  max-width: 190px;
+  min-width: 84px;
+  padding: 0 8px;
+  border-radius: 7px 7px 0 0;
+  color: var(--text-secondary);
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-bottom: none;
+}
+
+.wfb-tab:hover {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.wfb-tab.is-active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-weight: 600;
+  border-color: var(--border-subtle);
+}
+
+.wfb-tab.is-secondary {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: var(--border-focus);
+}
+
+.wfb-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  font-size: 12.5px;
+}
+
+.wfb-tab-pin,
+.wfb-tab-close,
+.wfb-tab-add {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-muted);
+  padding: 0 3px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.wfb-tab-pin {
+  opacity: 0.25;
+}
+
+.wfb-tab:hover .wfb-tab-pin,
+.wfb-tab-pin.is-pinned {
+  opacity: 1;
+}
+
+.wfb-tab-close:hover,
+.wfb-tab-add:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.wfb-tab-add {
+  height: 26px;
+  width: 26px;
+  font-size: 15px;
+  margin-bottom: 2px;
+}
+
+.wfb-tab-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 3px;
+}
+
+/* [ID 4.4] 미니멀 상단 툴바 */
+.wfb-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.wfb-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wfb-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.wfb-icon-btn.is-active {
+  background: var(--bg-active);
+  color: var(--accent);
+  border-color: rgba(37, 99, 235, 0.22);
+}
+
+.wfb-breadcrumb {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+}
+
+/* 작업공간 본체: 좌측 베이스캠프 + Flow 캔버스 */
+.wfb-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* [ID 4.2] 좌측 접이식 베이스캠프 사이드바 */
+.wfb-sidebar {
+  width: 204px;
+  flex-shrink: 0;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-subtle);
+  padding: 10px 8px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.wfb-sidebar.is-collapsed {
+  width: 0;
+  padding: 0;
+  border-right: none;
+  overflow: hidden;
+}
+
+.wfb-sidebar-heading {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 0 8px 4px;
+  letter-spacing: 0.02em;
+}
+
+.wfb-sidebar-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wfb-sidebar-item:hover {
+  background: var(--bg-hover);
+}
+
+.wfb-sidebar-item.is-active {
+  background: var(--bg-active);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.wfb-sidebar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* [ID 4.1] Flow 다단 캔버스 (단일 & 2분할) */
+.wfb-panes {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-canvas);
+}
+
+.wfb-pane {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow: auto;
+  padding: 16px 18px;
+}
+
+.wfb-panes.is-split .wfb-pane + .wfb-pane {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.wfb-flow {
+  column-width: 260px;
+  column-gap: 20px;
+  column-fill: auto;
+}
+
+/* [ID 4.1] 평소 테두리 없는 미니멀 카드 + 포커스 시 은은한 강조 테두리 및 좌측 가이드선 자동 숨김 */
+.wfb-card {
+  break-inside: avoid;
+  margin-bottom: 16px;
+  padding: 6px 6px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+}
+
+.wfb-card.is-focused {
+  background: var(--bg-card-focus);
+  border-color: var(--border-focus);
+}
+
+.wfb-card-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.wfb-card-header:hover {
+  background: var(--bg-hover);
+}
+
+.wfb-chevron {
+  font-size: 10px;
+  color: var(--text-muted);
+  width: 12px;
+  text-align: center;
+}
+
+.wfb-card-title {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.wfb-card-count {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.wfb-card-enter,
+.wfb-row-enter {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12px;
+  opacity: 0;
+}
+
+.wfb-card-header:hover .wfb-card-enter,
+.wfb-card.is-focused .wfb-card-enter,
+.wfb-row:hover .wfb-row-enter {
+  opacity: 1;
+}
+
+.wfb-card-enter:hover,
+.wfb-row-enter:hover {
+  background: var(--bg-active);
+  color: var(--accent);
+}
+
+.wfb-card-body {
+  margin-top: 3px;
+  margin-left: 10px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border-guide);
+}
+
+.wfb-card.is-focused .wfb-card-body,
+.wfb-card.is-root-card .wfb-card-body {
+  border-left-color: transparent;
+}
+
+.wfb-card.is-root-card .wfb-card-body {
+  margin-left: 0;
+  padding-left: 0;
+}
+
+/* [ID 1.3] 파일 행 0ms 즉각 호버 반응 (transition 의도적 배제) */
+.wfb-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding-right: 6px;
+  border-radius: var(--radius-sm);
+  cursor: default;
+}
+
+.wfb-row:hover {
+  background: var(--bg-hover);
+}
+
+.wfb-row.is-focused {
+  background: var(--bg-active);
+}
+
+.wfb-row-chevron {
+  font-size: 9px;
+  color: var(--text-muted);
+  width: 10px;
+  flex-shrink: 0;
+}
+
+.wfb-row-icon {
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.wfb-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.8px;
+}
+
+.wfb-row-date {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wfb-cloud-badge {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.wfb-card-empty {
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.wfb-empty {
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.wfb-empty.is-error {
+  color: #dc2626;
+}
+
+/* [ID 4.7] 하단 얇은 상태바 */
+.wfb-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 25px;
+  padding: 0 12px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  gap: 12px;
+}
+
+.wfb-status-left {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.wfb-status-right {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+/* [ID 4.1] 슬림 호버 스크롤바 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+*:hover::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.18);
+}

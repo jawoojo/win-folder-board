@@ -1,0 +1,65 @@
+use std::path::Path;
+
+use crate::models::QuickPlace;
+
+#[cfg(target_os = "windows")]
+mod windows;
+
+#[cfg(not(target_os = "windows"))]
+mod macos;
+
+// [ID 2.1] OS 종속 기능 어댑터 트레이트
+// -> 전체 코드 80%+는 공용 코어로 두고, Win32 네이티브 기능만 platform/windows.rs에 격리하여
+// -> v1은 Windows에 집중하되 추후 platform/macos.rs 확장만으로 크로스플랫폼 지원 가능하게 설계
+pub trait PlatformAdapter {
+    fn name(&self) -> &'static str;
+
+    // [ID 2.4] 클라우드 플레이스홀더 감지 -> 파일 내용을 임의로 읽지 않아 강제 다운로드·프리징 차단
+    fn is_cloud_placeholder(&self, path: &Path) -> bool;
+
+    // [ID 3.4] '내 PC' 드라이브 목록 조회 (Lazy Loading: 드라이브 루트만 나열, 내부 스캔 금지)
+    fn list_drives(&self) -> Vec<QuickPlace>;
+
+    // [ID 3.6] OS 기본 연결 프로그램으로 파일·폴더 즉시 실행
+    fn open_with_default_app(&self, path: &Path) -> Result<(), String>;
+
+    // [ID 3.7] OS 탐색기(Explorer / Finder)에서 해당 항목 선택 상태로 열기
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), String>;
+
+    // [ID 3.8] OS 휴지통 열기
+    fn open_recycle_bin(&self) -> Result<(), String>;
+
+    // [ID 2.2] (Phase 1 구현 예정) 네이티브 셸 파일 아이콘 조회 (Windows: SHGetFileInfoW)
+    #[allow(dead_code)]
+    fn get_native_icon_data_url(&self, _path: &Path) -> Option<String> {
+        None
+    }
+
+    // [ID 2.3] (Phase 1 구현 예정) 외부 앱 네이티브 드래그 아웃 (Windows: OLE DoDragDrop + CF_HDROP)
+    #[allow(dead_code)]
+    fn start_external_drag(&self, _paths: &[String]) -> Result<(), String> {
+        Err("외부 드래그 아웃(OLE DoDragDrop)은 Phase 1에서 구현 예정입니다.".into())
+    }
+
+    // [ID 2.5] (Phase 2 구현 예정) OS 원본 우클릭 셸 메뉴 호출 (Windows: IContextMenu)
+    #[allow(dead_code)]
+    fn show_native_context_menu(&self, _path: &Path, _x: i32, _y: i32) -> Result<(), String> {
+        Err("원본 셸 우클릭 메뉴(IContextMenu)는 Phase 2에서 구현 예정입니다.".into())
+    }
+
+    // [ID 1.3] (Phase 1 구현 예정) 트레이 숨김 시 웹뷰 절전 처리 (Windows: WebView2 TrySuspend)
+    fn on_hide_to_tray(&self) {}
+}
+
+// [ID 2.1] 현재 타깃 OS에 맞는 플랫폼 어댑터 반환
+pub fn current() -> Box<dyn PlatformAdapter> {
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsAdapter)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Box::new(macos::MacOsAdapter)
+    }
+}

@@ -1,0 +1,252 @@
+use std::path::Path;
+use std::time::UNIX_EPOCH;
+
+use tauri::AppHandle;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+use crate::models::{BasecampInfo, BoardSnapshot, FolderCard, FsEntry, QuickPlace};
+use crate::platform;
+
+// [ID 3.3] 단일 카드 초기 로딩 상한 -> 초대형 폴더(System32 등) 진입 시 프리징 방지(가상 스크롤 연동 전 안전선)
+const CARD_INITIAL_ITEM_LIMIT: usize = 300;
+
+fn is_ignored_os_noise(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        ".ds_store" | "desktop.ini" | "thumbs.db" | "$recycle.bin" | "system volume information"
+    )
+}
+
+fn system_time_to_ms(time: std::io::Result<std::time::SystemTime>) -> u64 {
+    time.ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+// [ID 3.1] 단일 경로 메타데이터 -> FsEntry 변환 (symlink_metadata 사용으로 클라우드 파일 다운로드 유발 방지)
+fn build_entry(path: &Path, adapter: &dyn platform::PlatformAdapter) -> Option<FsEntry> {
+    let name = path.file_name()?.to_string_lossy().to_string();
+    if is_ignored_os_noise(&name) {
+        return None;
+    }
+
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    let is_dir = meta.is_dir();
+    let extension = if is_dir {
+        None
+    } else {
+        path.extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+    };
+
+    Some(FsEntry {
+        name,
+        path: path.to_string_lossy().to_string(),
+        is_dir,
+        extension,
+        size: if is_dir { 0 } else { meta.len() },
+        modified_ms: system_time_to_ms(meta.modified()),
+        created_ms: system_time_to_ms(meta.created()),
+        is_cloud_placeholder: adapter.is_cloud_placeholder(path),
+    })
+}
+
+// [ID 3.2] 폴더 1단계 항목 스캔 (기본 정렬: 최근 수정순 내림차순)
+fn scan_children(
+    dir: &Path,
+    adapter: &dyn platform::PlatformAdapter,
+    limit: usize,
+) -> (Vec<FsEntry>, usize) {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return (Vec::new(), 0);
+    };
+
+    let mut entries: Vec<FsEntry> = read_dir
+        .flatten()
+        .filter_map(|e| build_entry(&e.path(), adapter))
+        .collect();
+
+    // [ID 6.1] 기본 파일 정렬 = 최근 수정순 (동일 시간일 때 이름 오름차순)
+    entries.sort_by(|a, b| {
+        b.modified_ms
+            .cmp(&a.modified_ms)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    let total = entries.len();
+    if entries.len() > limit {
+        entries.truncate(limit);
+    }
+    (entries, total)
+}
+
+// [ID 3.5] 좌측 베이스캠프 사이드바 초기 데이터 반환
+#[tauri::command]
+pub fn get_basecamp_info() -> BasecampInfo {
+    let adapter = platform::current();
+    let mut favorites = Vec::new();
+
+    if let Some(desktop) = dirs::desktop_dir() {
+        favorites.push(QuickPlace {
+            id: "fav-desktop".into(),
+            label: "바탕화면".into(),
+            path: desktop.to_string_lossy().to_string(),
+            kind: "favorite".into(),
+        });
+    }
+    if let Some(downloads) = dirs::download_dir() {
+        favorites.push(QuickPlace {
+            id: "fav-downloads".into(),
+            label: "다운로드".into(),
+            path: downloads.to_string_lossy().to_string(),
+            kind: "favorite".into(),
+        });
+    }
+    if let Some(documents) = dirs::document_dir() {
+        favorites.push(QuickPlace {
+            id: "fav-documents".into(),
+            label: "내 문서".into(),
+            path: documents.to_string_lossy().to_string(),
+            kind: "favorite".into(),
+        });
+    }
+
+    let default_root = favorites
+        .first()
+        .map(|p| p.path.clone())
+        .or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().to_string()))
+        .unwrap_or_else(|| ".".into());
+
+    BasecampInfo {
+        favorites,
+        drives: adapter.list_drives(),
+        default_root,
+        platform: adapter.name().into(),
+    }
+}
+
+// [ID 3.3] 현재 탭의 Flow 보드 스냅샷 로딩 (루트 직속 파일 카드 + 1단계 폴더 카드)
+#[tauri::command]
+pub fn load_board_snapshot(root_path: String) -> Result<BoardSnapshot, String> {
+    let root = Path::new(&root_path);
+    if !root.exists() {
+        return Err(format!("경로를 찾을 수 없습니다: {root_path}"));
+    }
+
+    let adapter = platform::current();
+    let read_dir = std::fs::read_dir(root).map_err(|e| format!("폴더 읽기 실패: {e}"))?;
+
+    let mut root_files = Vec::new();
+    let mut top_folders = Vec::new();
+
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        let Some(fs_entry) = build_entry(&path, adapter.as_ref()) else {
+            continue;
+        };
+        if fs_entry.is_dir {
+            top_folders.push(fs_entry);
+        } else {
+            root_files.push(fs_entry);
+        }
+    }
+
+    root_files.sort_by(|a, b| {
+        b.modified_ms
+            .cmp(&a.modified_ms)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    top_folders.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+    let mut cards = Vec::new();
+
+    // [ID 4.1] 루트 직속 파일 카드 -> 바탕화면 등 루트에 바로 놓인 파일을 맨 앞에 표시
+    if !root_files.is_empty() {
+        let total = root_files.len();
+        cards.push(FolderCard {
+            name: "직속 파일".into(),
+            path: root_path.clone(),
+            is_root_files: true,
+            items: root_files,
+            total_count: total,
+        });
+    }
+
+    for folder in top_folders {
+        let folder_path = Path::new(&folder.path);
+        let (items, total_count) = scan_children(folder_path, adapter.as_ref(), CARD_INITIAL_ITEM_LIMIT);
+        cards.push(FolderCard {
+            name: folder.name,
+            path: folder.path,
+            is_root_files: false,
+            items,
+            total_count,
+        });
+    }
+
+    let root_name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| root_path.clone());
+
+    let parent_path = root
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .filter(|p| !p.is_empty());
+
+    Ok(BoardSnapshot {
+        root_path,
+        root_name,
+        parent_path,
+        cards,
+        platform: adapter.name().into(),
+    })
+}
+
+// [ID 4.1] 카드 내 하위 폴더 인라인 트리 펼침용 지연 로딩
+#[tauri::command]
+pub fn read_folder_children(folder_path: String) -> Result<Vec<FsEntry>, String> {
+    let dir = Path::new(&folder_path);
+    if !dir.exists() {
+        return Err(format!("폴더를 찾을 수 없습니다: {folder_path}"));
+    }
+    let adapter = platform::current();
+    let (items, _) = scan_children(dir, adapter.as_ref(), CARD_INITIAL_ITEM_LIMIT);
+    Ok(items)
+}
+
+// [ID 3.6] Windows 탐색기 동일 동작: 기본 연결 프로그램으로 즉시 실행
+#[tauri::command]
+pub fn open_item(path: String) -> Result<(), String> {
+    platform::current().open_with_default_app(Path::new(&path))
+}
+
+// [ID 3.7] OS 탐색기(Explorer / Finder)에서 선택 상태로 열기
+#[tauri::command]
+pub fn reveal_item(path: String) -> Result<(), String> {
+    platform::current().reveal_in_file_manager(Path::new(&path))
+}
+
+// [ID 3.8] OS 휴지통 열기
+#[tauri::command]
+pub fn open_recycle_bin() -> Result<(), String> {
+    platform::current().open_recycle_bin()
+}
+
+// [ID 1.2] 사용자 지정 글로벌 호출 단축키 런타임 변경
+// -> 기존 등록 단축키를 모두 해제하고 새 단축키를 즉시 등록해 재시작 없이 적용
+#[tauri::command]
+pub fn set_global_hotkey(app: AppHandle, shortcut: String) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+
+    let app_handle = app.clone();
+    gs.on_shortcut(shortcut.as_str(), move |_app, _shortcut, event| {
+        if event.state() == ShortcutState::Pressed {
+            crate::toggle_main_window(&app_handle);
+        }
+    })
+    .map_err(|e| format!("단축키 '{shortcut}' 등록 실패: {e}"))
+}
