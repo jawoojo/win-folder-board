@@ -1,0 +1,1816 @@
+/* ==========================================================================
+   [ID 6.7] Folder Board — 옵시디언 테마 통합 & 예비 포커스·가로 스크롤 스타일시트
+   -> 옵시디언 표준 클래스와 중립 음영 + 밝은 예비 포커스 테두리를 사용해
+   -> Baseline 등 어떤 테마에서도 갈색 튐이나 깜빡임 없이 자연스럽게 어우러짐.
+   ========================================================================== */
+
+.workspace-leaf-content .view-content.fb-view-content {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--background-primary);
+}
+
+.fb-shell {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  color: var(--text-normal);
+  font-family: var(--font-interface);
+  user-select: none;
+  outline: none;
+}
+
+/* [ID 6.7.21] .is-hidden 규칙을 보드 컨테이너 내부로 한정 -> 옵시디언 코어 및 타 플러그인 스타일 간섭 방지 */
+.fb-shell .is-hidden,
+.fb-shell .fb-card .is-hidden,
+.fb-shell .search-input-clear-button.is-hidden {
+  display: none;
+}
+
+/* ==========================================================================
+   상단 미니멀 툴바
+   ========================================================================== */
+.fb-header {
+  min-height: 42px;
+  padding: 6px 14px;
+  border-bottom: var(--divider-width, 1px) solid var(--divider-color, var(--background-modifier-border));
+  background-color: var(--background-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.fb-nav-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.fb-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fb-breadcrumb::-webkit-scrollbar {
+  display: none;
+}
+
+.fb-crumb-sep {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-faint);
+  opacity: 0.65;
+}
+.fb-crumb-sep svg {
+  width: 13px;
+  height: 13px;
+}
+
+.fb-crumb-btn.clickable-icon {
+  padding: 3px 7px;
+  height: auto;
+  font-size: var(--font-ui-small, 13px);
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  border-radius: var(--radius-s, 5px);
+}
+.fb-crumb-btn.clickable-icon.is-current {
+  color: var(--text-normal);
+  font-weight: 600;
+  cursor: default;
+}
+.fb-crumb-btn.clickable-icon.is-current:hover {
+  background-color: transparent;
+}
+/* [ID 6.7.19] 브레드크럼 볼트 이름 통합 볼트 전환기 버튼 */
+.fb-crumb-btn.clickable-icon.is-vault-root {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+}
+.fb-crumb-btn.clickable-icon.is-vault-root:hover {
+  background-color: var(--background-modifier-hover);
+}
+.fb-vault-caret {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-faint);
+  opacity: 0.72;
+  transition: opacity 110ms ease, color 110ms ease;
+}
+.fb-vault-caret svg {
+  width: 12px;
+  height: 12px;
+}
+.fb-crumb-btn.is-vault-root:hover .fb-vault-caret {
+  opacity: 1;
+  color: var(--text-muted);
+}
+.fb-vault-caret-btn.clickable-icon {
+  padding: 2px 3px;
+  height: auto;
+  color: var(--text-faint);
+  border-radius: var(--radius-s, 4px);
+}
+.fb-vault-caret-btn.clickable-icon svg {
+  width: 12px;
+  height: 12px;
+}
+.fb-vault-caret-btn.clickable-icon:hover {
+  color: var(--text-normal);
+}
+.fb-crumb-btn.clickable-icon.is-drag-over {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-normal) 40%, transparent);
+}
+
+.fb-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.fb-divider {
+  width: 1px;
+  height: 16px;
+  background-color: var(--divider-color, var(--background-modifier-border));
+  margin: 0 3px;
+}
+
+.fb-tool-btn.clickable-icon {
+  padding: 5px;
+  border-radius: var(--radius-s, 5px);
+}
+.fb-tool-btn.clickable-icon:disabled {
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+.fb-search-wrap.search-input-container {
+  width: 164px;
+  margin-right: 4px;
+  transition: width 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.fb-search-wrap.search-input-container:focus-within {
+  width: 220px;
+}
+.fb-search-wrap.search-input-container input.fb-search-input {
+  width: 100%;
+  height: 28px;
+  font-size: var(--font-ui-small, 13px);
+}
+
+/* 레이아웃 세그먼트 (2 / 3 / 4 / 세로 펼침 가로 스크롤) */
+.fb-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: var(--radius-s, 6px);
+  background-color: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  margin-right: 2px;
+}
+.fb-seg-btn.clickable-icon {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  font-size: var(--font-ui-smaller, 12px);
+  font-weight: 500;
+  color: var(--text-muted);
+  border-radius: calc(var(--radius-s, 6px) - 2px);
+}
+.fb-seg-btn.clickable-icon svg {
+  width: 13px;
+  height: 13px;
+}
+.fb-seg-btn.clickable-icon.is-active {
+  background-color: var(--background-primary);
+  color: var(--text-normal);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+/* ==========================================================================
+   메인 바디 · 동적 2D 그리드 · 세로 펼침(가로 스크롤) 모드
+   ========================================================================== */
+.fb-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
+.fb-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* [ID 6.7.2 / 6.7.27] 가로 스크롤 캔버스 (Flow · Horizontal 모드 공용)
+   -> 평소에는 자유롭고 부드럽게 스크롤하고, 우측 빠른 편집(Space)이 열려 보드가 좁아졌을 때만(.is-quick-edit-open)
+   -> 네이티브 CSS Scroll Snap(x mandatory)으로 열 시작선에 "샥, 샥" 착지해 파일명 잘림을 방지함. */
+.fb-canvas.is-horizontal-scroll {
+  overflow-x: scroll;
+  overflow-y: hidden;
+  padding-bottom: 6px;
+}
+.fb-canvas.is-horizontal-scroll.is-quick-edit-open {
+  scroll-snap-type: x mandatory;
+  scroll-padding-left: 14px;
+  scroll-padding-right: 14px;
+}
+.fb-canvas.is-horizontal-scroll.is-quick-edit-open.is-col-resizing {
+  scroll-snap-type: none;
+}
+/* [ID 6.7.2 / 6.7.29] Flow · Horizontal · Vertical 공용 슬림 호버 스크롤바 (클릭 영역 8px · 시각 두께 6px)
+   -> Obsidian app.css의 box-shadow: inset 및 --scrollbar-thumb-bg를 명시적으로 초기화해 평소 잔류 표시를 원천 차단함. */
+.fb-shell .fb-canvas {
+  --scrollbar-bg: transparent;
+  --scrollbar-thumb-bg: transparent;
+  --scrollbar-active-thumb-bg: transparent;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+body .fb-shell .fb-canvas.is-horizontal-scroll::-webkit-scrollbar {
+  height: 8px;
+  background-color: transparent;
+}
+body .fb-shell .fb-canvas.is-horizontal-scroll::-webkit-scrollbar-track {
+  background: transparent;
+  box-shadow: none;
+}
+body .fb-shell .fb-canvas.is-horizontal-scroll::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  box-shadow: none;
+  border-radius: 99px;
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+body .fb-shell .fb-canvas.is-horizontal-scroll:hover::-webkit-scrollbar-thumb,
+body .fb-shell .fb-canvas.is-horizontal-scroll.is-hscrolling::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--text-normal) 24%, transparent);
+  box-shadow: none;
+}
+body .fb-shell .fb-canvas.is-horizontal-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--text-normal) 44%, transparent);
+  box-shadow: none;
+}
+
+body .fb-shell .fb-canvas:not(.is-horizontal-scroll)::-webkit-scrollbar {
+  width: 8px;
+  background-color: transparent;
+}
+body .fb-shell .fb-canvas:not(.is-horizontal-scroll)::-webkit-scrollbar-track {
+  background: transparent;
+  box-shadow: none;
+}
+body .fb-shell .fb-canvas:not(.is-horizontal-scroll)::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  box-shadow: none;
+  border-radius: 99px;
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+body .fb-shell .fb-canvas:not(.is-horizontal-scroll):hover::-webkit-scrollbar-thumb,
+body .fb-shell .fb-canvas:not(.is-horizontal-scroll).is-vscrolling::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--text-normal) 24%, transparent);
+  box-shadow: none;
+}
+body .fb-shell .fb-canvas:not(.is-horizontal-scroll)::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--text-normal) 44%, transparent);
+  box-shadow: none;
+}
+
+.fb-grid {
+  display: grid;
+  gap: 10px;
+  align-items: stretch;
+  flex: 1;
+  min-height: 100%;
+}
+
+/* [ID 6.7.3 / 6.7.25] Vertical 모드 (세로 스크롤 · 1~6열 드래그 분할 × 12단위 화면별 열 우선 순차 배치, 새치기 없음) */
+.fb-grid.fb-layout-vertical {
+  display: grid;
+  grid-auto-flow: row;
+  grid-template-columns: repeat(var(--fb-grid-cols, 3), minmax(0, 1fr));
+  grid-auto-rows: var(--fb-unit-row-h, 52px);
+  gap: 10px;
+  align-items: stretch;
+  flex: 0 0 auto;
+  min-height: 100%;
+  width: 100%;
+}
+
+/* [ID 6.7.4 / 6.7.25] Horizontal 모드 (가로 스크롤 · 열 우선 순차 배치, dense 제거로 후순위 카드 새치기 방지) */
+.fb-grid.fb-layout-horizontal {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(12, var(--fb-unit-row-h, 52px));
+  grid-auto-columns: var(--fb-grid-col-w, 280px);
+  gap: 10px;
+  align-items: stretch;
+  height: 100%;
+  min-height: 100%;
+  width: max-content;
+  min-width: 100%;
+}
+
+.fb-grid.fb-layout-vertical .fb-card {
+  grid-column: var(--fb-card-col-start, auto);
+  grid-row: var(--fb-card-row-start, auto) / span var(--fb-card-row-span, 6);
+}
+
+.fb-grid.fb-layout-horizontal .fb-card {
+  grid-row: span var(--fb-card-row-span, 6);
+}
+
+/* [ID 6.7.9] 여러줄 모드(연속 다단 트리 탐색기 + 고정 구분선 제거 + 드래그 가변 열 폭) */
+/* -> width와 column-width를 동일 CSS 변수(--fb-flow-col-width)로 묶어 다단 드래그 시 픽셀 단위로 매끄럽게 너비가 조절됨 */
+.fb-grid.fb-layout-flow {
+  display: block;
+  align-self: flex-start;
+  width: var(--fb-flow-col-width, 270px);
+  height: 100%;
+  min-height: 0;
+  column-width: var(--fb-flow-col-width, 270px);
+  column-gap: 12px;
+  column-fill: auto;
+}
+.fb-grid.fb-layout-flow.is-empty {
+  width: 100%;
+  column-width: auto;
+  display: flex;
+}
+
+/* [ID 6.7.11] 여러줄 모드 호버 전용 다단 너비 조절 바 (평소 투명 · 호버/드래그 시 노출) */
+.fb-col-resizers {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 0;
+  pointer-events: none;
+  z-index: 8;
+}
+/* [ID 6.7.27] Flow·Horizontal 각 열 시작선에 배치되는 투명 네이티브 스크롤 스냅 앵커 */
+.fb-col-snap-anchor {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+  scroll-snap-align: start;
+  scroll-snap-stop: normal;
+}
+.fb-col-resizer {
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  width: 14px;
+  pointer-events: auto;
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.fb-col-resizer::after {
+  content: "";
+  width: 2px;
+  height: 100%;
+  border-radius: 99px;
+  background-color: transparent;
+  transition: background-color 130ms ease, width 110ms ease;
+}
+.fb-col-resizer:hover::after {
+  background-color: color-mix(in srgb, var(--text-normal) 28%, transparent);
+}
+.fb-col-resizer.is-dragging::after {
+  width: 2.5px;
+  background-color: var(--interactive-accent);
+}
+
+/* [ID 6.7.15] 아이디어 A — 평소 순수 다단 트리 통일, 호버·포커스·이동 대상 폴더만 은은한 카드로 활성화 */
+/* -> 상시 사각 테두리와 헤더 가로선을 걷어내 직속·폴더 이질감과 열 분할 박스 쪼개짐을 없애고,
+   -> 투명 1px border를 예약해 호버/포커스 시 0px 레이아웃 튐으로 깔끔하게 카드 톤이 살아남 */
+/* [ID 6.7.15 / 6.7.36] Flow 카드 다단 분할 연속 표현 -> box-decoration-break: slice로 열 넘어갈 때 앞 바닥·뒷 천장 경계선을 열어 연속감을 유지함 */
+.fb-layout-flow .fb-card {
+  display: block;
+  height: auto;
+  margin-bottom: 8px;
+  overflow: visible;
+  break-inside: auto;
+  -webkit-column-break-inside: auto;
+  -webkit-box-decoration-break: slice;
+  box-decoration-break: slice;
+  border-radius: var(--radius-m, 8px);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+/* [ID 6.7.15] Flow 모드 순수 다단 트리 — 클릭/키보드 포커스 카드만 은은하게 강조 (카드 마우스 호버 제거로 포커스 혼동 방지) */
+.fb-layout-flow .fb-card:not(.is-root-card) {
+  background-color: transparent;
+  border: 1px solid transparent;
+  padding: 3px 5px 5px;
+}
+
+.fb-layout-flow .fb-card:not(.is-root-card).is-focused-card {
+  background-color: color-mix(in srgb, var(--background-secondary) 68%, transparent);
+  border-color: color-mix(in srgb, var(--divider-color, var(--background-modifier-border)) 90%, transparent);
+}
+
+.fb-layout-flow .fb-card.is-root-card {
+  position: relative;
+  background-color: transparent;
+  border: 1px solid transparent;
+  padding: 3px 5px 5px;
+}
+.fb-layout-flow .fb-card.is-root-card.is-root-moved.is-focused-card {
+  background-color: color-mix(in srgb, var(--background-secondary) 68%, transparent);
+  border-color: color-mix(in srgb, var(--divider-color, var(--background-modifier-border)) 90%, transparent);
+}
+
+/* [ID 6.7.35] Flow 카드 상시 테두리·배경 표시 토글 (.has-flow-card-borders)
+   -> 비선택 카드에도 포커스 톤을 기본 적용해 카드 구분감을 높이고, 포커스 카드는 한 단계 더 선명하게 구분함. */
+:where(.fb-shell.has-flow-card-borders) .fb-layout-flow .fb-card:not(.is-root-card),
+:where(.fb-shell.has-flow-card-borders) .fb-layout-flow .fb-card.is-root-card.is-root-moved {
+  background-color: color-mix(in srgb, var(--background-secondary) 68%, transparent);
+  border-color: color-mix(in srgb, var(--divider-color, var(--background-modifier-border)) 90%, transparent);
+}
+:where(.fb-shell.has-flow-card-borders) .fb-layout-flow .fb-card:not(.is-root-card).is-focused-card:not(.is-drag-over):not(.is-carry-target),
+:where(.fb-shell.has-flow-card-borders) .fb-layout-flow .fb-card.is-root-card.is-root-moved.is-focused-card:not(.is-drag-over):not(.is-carry-target) {
+  background-color: var(--background-secondary);
+  border-color: var(--background-modifier-border-focus, var(--background-modifier-border-hover));
+}
+
+/* [ID 6.7.16] 직속 카드 C안 하이브리드: 여러줄 모드 맨 앞(0번) 상단 여백 전용 호버 드래그 손잡이 + 이동 시 은은한 미니 헤더 */
+.fb-layout-flow .fb-card.is-root-card {
+  position: relative;
+  overflow: visible;
+}
+.fb-root-hover-zone {
+  position: absolute;
+  top: -12px;
+  left: 0;
+  right: 0;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 6;
+}
+.fb-root-hover-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 15px;
+  padding: 0 7px;
+  border-radius: 99px;
+  border: 1px solid var(--background-modifier-border-hover);
+  background-color: var(--background-primary);
+  color: var(--text-faint);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+  cursor: grab;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.94);
+  transition: opacity 130ms ease, transform 130ms ease, color 110ms ease;
+}
+.fb-root-hover-grip svg {
+  width: 12px;
+  height: 12px;
+}
+.fb-root-hover-zone:hover > .fb-root-hover-grip {
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1);
+}
+.fb-root-hover-grip:hover {
+  color: var(--text-normal);
+}
+.fb-root-hover-grip:active {
+  cursor: grabbing;
+}
+
+.fb-card-header.is-root-moved-header {
+  cursor: grab;
+  border-bottom-color: color-mix(in srgb, var(--divider-color, var(--background-modifier-border)) 55%, transparent);
+}
+.fb-card-header.is-root-moved-header:active {
+  cursor: grabbing;
+}
+.fb-root-header-grip {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-faint);
+  opacity: 0.55;
+  flex-shrink: 0;
+  transition: opacity 110ms ease;
+}
+.fb-root-header-grip svg {
+  width: 12px;
+  height: 12px;
+}
+.fb-card-header.is-root-moved-header:hover .fb-root-header-grip {
+  opacity: 1;
+}
+.fb-card-title.is-root-moved-title {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.fb-layout-flow .fb-card.is-drag-over,
+.fb-layout-flow .fb-card.is-carry-target {
+  background-color: var(--background-secondary-alt, var(--background-secondary));
+  border-color: color-mix(in srgb, var(--text-normal) 45%, transparent);
+  border-radius: var(--radius-m, 8px);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-normal) 30%, transparent);
+}
+
+.fb-layout-flow .fb-card.is-reorder-before {
+  box-shadow: 0 -2px 0 0 var(--interactive-accent);
+}
+.fb-layout-flow .fb-card.is-reorder-after {
+  box-shadow: 0 2px 0 0 var(--interactive-accent);
+}
+
+.fb-layout-flow .fb-card-header {
+  min-height: 28px;
+  padding: 2px 5px;
+  border-bottom: none;
+  border-radius: var(--radius-s, 5px);
+  gap: 6px;
+  break-after: avoid;
+  -webkit-column-break-after: avoid;
+}
+
+.fb-layout-flow .fb-card.is-section-collapsed {
+  padding-bottom: 3px;
+}
+
+/* [ID 6.7.33] 옵시디언 코어 .collapse-icon.is-collapsed svg(-90deg)와의 이중 회전(-180deg = ^) 방지
+   -> 부모 span 회전은 제거하고 svg에만 단일 rotate(-90deg = >)를 적용해 네이티브 탐색기와 꺽쇠 방향을 일치시킴. */
+.fb-section-caret {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--nav-collapse-icon-color, var(--text-faint));
+  flex-shrink: 0;
+}
+.fb-shell .fb-section-caret svg {
+  width: 12px;
+  height: 12px;
+  transform: rotate(0deg);
+  transition: transform 130ms ease;
+}
+.fb-shell .fb-section-caret.is-collapsed {
+  transform: none;
+}
+.fb-shell .fb-section-caret.is-collapsed svg {
+  transform: rotate(-90deg);
+}
+
+.fb-section-rule {
+  display: none;
+}
+
+/* [ID 6.7.30] 일반 폴더 섹션 내부: 평소 1단계 세로선 유지, 포커스 카드(.is-focused-card)는 테두리가 범위를 구분하므로 세로선 숨김 */
+.fb-layout-flow .fb-card:not(.is-root-card) .fb-card-body.nav-files-container {
+  display: block;
+  margin-left: 11px;
+  padding: 2px 2px 1px 8px;
+  border-left: var(--nav-indentation-guide-width, 1px) solid
+    color-mix(in srgb, var(--nav-indentation-guide-color, var(--background-modifier-border)) 78%, transparent);
+  max-height: none;
+  overflow: visible;
+  transition: border-left-color 140ms ease;
+}
+.fb-layout-flow .fb-card:not(.is-root-card).is-focused-card .fb-card-body.nav-files-container,
+:where(.fb-shell.has-flow-card-borders) .fb-layout-flow .fb-card:not(.is-root-card) .fb-card-body.nav-files-container {
+  border-left-color: transparent;
+}
+
+.fb-layout-flow .fb-card.is-root-card .fb-card-body.nav-files-container {
+  display: block;
+  padding: 0;
+  max-height: none;
+  overflow: visible;
+}
+
+/* [ID 6.7.32] 네이티브 탐색기 스타일 폴더 접기·펼치기 높이 슬라이드 래퍼 및 Flow 본문 슬라이드 클리핑 */
+/* -> Vertical·Horizontal의 flex-column 본문 안에서 height→0 축소가 min-height:auto에 막히지 않도록 flex-shrink:0·min-height:0 명시 */
+.fb-slide-wrap {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex-shrink: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  will-change: height, opacity;
+}
+.fb-layout-flow .fb-slide-wrap {
+  display: block;
+}
+.fb-slide-wrap.is-collapsing {
+  pointer-events: none;
+}
+.fb-layout-flow .fb-card:not(.is-root-card) .fb-card-body.nav-files-container.is-sliding,
+.fb-layout-flow .fb-card.is-root-card .fb-card-body.nav-files-container.is-sliding {
+  overflow: hidden;
+  will-change: height, opacity;
+}
+.fb-card-body.nav-files-container.is-collapsing {
+  pointer-events: none;
+}
+
+.fb-layout-flow .fb-row {
+  break-inside: avoid;
+  -webkit-column-break-inside: avoid;
+}
+
+/* [ID 6.7.31] 전 모드(Flow · Horizontal · Vertical) 하위 폴더 세로 가이드선 (옵션 토글: .has-flow-subfolder-guides 켜짐 시 호버·선택 카드에서만 노출)
+   -> .tree-item-self::before와 충돌하지 않는 전용 span(.fb-row-guides) 사용, 가로/세로 모드는 1px flex gap을 메워 선이 끊기지 않게 함. */
+.fb-row.has-tree-guides {
+  position: relative;
+}
+.fb-row-guides {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 15px;
+  width: calc(var(--fb-tree-depth, 1) * 14px);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 140ms ease;
+  background-image: repeating-linear-gradient(
+    to right,
+    color-mix(in srgb, var(--nav-indentation-guide-color, var(--background-modifier-border)) 74%, transparent) 0
+      var(--nav-indentation-guide-width, 1px),
+    transparent var(--nav-indentation-guide-width, 1px) 14px
+  );
+}
+.fb-layout-horizontal .fb-row-guides,
+.fb-layout-vertical .fb-row-guides {
+  top: -1px;
+}
+.fb-shell.has-flow-subfolder-guides .fb-card:hover .fb-row-guides,
+.fb-shell.has-flow-subfolder-guides .fb-card.is-focused-card .fb-row-guides {
+  opacity: 1;
+}
+
+.fb-layout-flow .fb-empty-card {
+  padding: 5px 8px;
+  text-align: left;
+}
+
+/* [ID 6.7.10] Flow 하단 0px 무간섭 호버 존(다음 열 밀림 방지) + 열을 넘나드는 초슬림 세로 스크롤 인디케이터 */
+.fb-flow-scroll-footer {
+  position: relative;
+  height: 0;
+  padding: 0;
+  overflow: visible;
+  cursor: ns-resize;
+  break-before: avoid;
+  -webkit-column-break-before: avoid;
+}
+.fb-flow-scroll-footer::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -5px;
+  height: 16px;
+}
+/* [ID 6.7.26] 0~4개 소형·빈 Flow 카드는 드래그 불가하므로 커서를 기본으로 두고 하단 경계 호버 존을 얇게 제한해 클릭 간섭 방지 */
+.fb-flow-scroll-footer.is-preset-only {
+  cursor: default;
+}
+.fb-flow-scroll-footer.is-preset-only::before {
+  top: -2px;
+  height: 12px;
+}
+.fb-flow-scroll-footer.is-preset-only .fb-flow-size-bar {
+  padding: 1px 2px;
+}
+.fb-flow-vscroll-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2.5px;
+  height: 26px;
+  border-radius: 99px;
+  background-color: color-mix(in srgb, var(--text-normal) 32%, transparent);
+  pointer-events: none;
+  z-index: 9;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition:
+    transform 85ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease,
+    background-color 120ms ease;
+}
+.fb-flow-vscroll-indicator.is-visible {
+  opacity: 1;
+}
+.fb-flow-vscroll-indicator.is-active {
+  background-color: color-mix(in srgb, var(--text-normal) 56%, transparent);
+}
+
+.fb-flow-size-bar {
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  transform: translateX(-50%) scale(0.95);
+  transform-origin: bottom center;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px 2px 1px 4px;
+  border-radius: 99px;
+  border: 1px solid var(--background-modifier-border-hover);
+  background-color: var(--background-primary);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 130ms ease, transform 130ms ease;
+  z-index: 6;
+}
+.fb-flow-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 16px;
+  color: var(--text-faint);
+  cursor: ns-resize;
+  flex-shrink: 0;
+  transition: color 100ms ease;
+}
+.fb-flow-drag-handle:hover {
+  color: var(--text-normal);
+}
+.fb-flow-drag-handle svg {
+  width: 11px;
+  height: 11px;
+}
+.fb-flow-size-sep {
+  width: 1px;
+  height: 10px;
+  margin: 0 2px;
+  background-color: var(--divider-color, var(--background-modifier-border));
+  flex-shrink: 0;
+}
+.fb-shell .fb-flow-size-bar button.fb-flow-size-btn {
+  height: 16px;
+  min-width: 22px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 99px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+.fb-shell .fb-flow-size-bar button.fb-flow-size-btn:hover {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+.fb-shell .fb-flow-size-bar button.fb-flow-size-btn.is-active {
+  background-color: color-mix(in srgb, var(--text-normal) 14%, transparent);
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.fb-flow-scroll-footer:hover:not(.is-resizing) .fb-flow-size-bar,
+.fb-flow-size-bar:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) scale(1);
+}
+
+.fb-flow-drag-badge {
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  transform: translateX(-50%);
+  display: none;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent, #fff);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+  z-index: 6;
+}
+.fb-flow-scroll-footer.is-resizing .fb-flow-drag-badge {
+  display: inline-block;
+}
+.fb-shell .fb-flow-scroll-footer.is-resizing .fb-flow-size-bar,
+.fb-shell .fb-flow-scroll-footer.is-resizing:hover .fb-flow-size-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ==========================================================================
+   네이티브 미니 탐색기 카드
+   ========================================================================== */
+.fb-card {
+  position: relative;
+  background-color: var(--background-secondary);
+  border: 1px solid var(--divider-color, var(--background-modifier-border));
+  border-radius: var(--radius-m, 8px);
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+/* [ID 6.7.18] Vertical/Horizontal 카드 하단 세로 분할 드래그 리사이저 + 실시간 분할 배지 */
+.fb-card-resize-bottom {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 10px;
+  cursor: row-resize;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 2px;
+  z-index: 6;
+}
+.fb-card-resize-bottom::after {
+  content: "";
+  width: 34px;
+  height: 3px;
+  border-radius: 99px;
+  background-color: transparent;
+  transition: background-color 130ms ease, width 130ms ease;
+}
+.fb-card-resize-bottom:hover::after {
+  width: 48px;
+  background-color: color-mix(in srgb, var(--text-normal) 34%, transparent);
+}
+.fb-card-resize-bottom.is-dragging::after {
+  width: 64px;
+  background-color: var(--interactive-accent);
+}
+.fb-shell .fb-card.is-resizing,
+.fb-shell .fb-card.is-focused-card.is-resizing {
+  border-color: color-mix(in srgb, var(--interactive-accent) 65%, transparent);
+}
+
+.fb-resize-badge {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border-hover);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+  font-family: var(--font-interface);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-normal);
+  white-space: nowrap;
+}
+
+.fb-card.is-focused-card {
+  border-color: var(--background-modifier-border-focus, var(--background-modifier-border-hover));
+}
+
+.fb-card.is-drag-over,
+.fb-card.is-carry-target {
+  border-color: color-mix(in srgb, var(--text-normal) 55%, transparent);
+  background-color: var(--background-secondary-alt, var(--background-secondary));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-normal) 35%, transparent);
+}
+
+/* [ID 6.7.5] 폴더 카드 순서 변경 드래그 삽입선 */
+.fb-card.is-reorder-before {
+  box-shadow: -3px 0 0 0 var(--interactive-accent);
+}
+.fb-card.is-reorder-after {
+  box-shadow: 3px 0 0 0 var(--interactive-accent);
+}
+
+/* [ID 6.7.6] 카드 헤더 상단 모서리 곡률 일치 -> 외곽 카드 border(1px) 안쪽 곡률과 정확히 맞춰 포커스 테두리 모서리 짤림 제거 */
+.fb-card-header {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-top-left-radius: calc(var(--radius-m, 8px) - 1px);
+  border-top-right-radius: calc(var(--radius-m, 8px) - 1px);
+  border-bottom: 1px solid var(--divider-color, var(--background-modifier-border));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease;
+}
+
+.fb-card-header:hover {
+  background-color: var(--background-modifier-hover);
+}
+.fb-card-header.is-header-focused {
+  background-color: var(--background-modifier-hover);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-normal) 42%, transparent);
+}
+
+.fb-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.fb-card-title {
+  font-size: var(--nav-item-size, var(--font-ui-small, 13px));
+  font-weight: 600;
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fb-root-pill {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background-color: var(--background-modifier-hover);
+  padding: 1px 6px;
+  border-radius: 99px;
+  flex-shrink: 0;
+}
+
+.fb-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.fb-count {
+  font-size: var(--font-ui-smaller, 11px);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  padding: 0 3px;
+}
+
+.fb-drill-btn.clickable-icon {
+  padding: 3px;
+  opacity: 0.45;
+  transition: opacity 120ms ease;
+}
+.fb-drill-btn.clickable-icon svg {
+  width: 13px;
+  height: 13px;
+}
+.fb-card-header:hover .fb-drill-btn.clickable-icon,
+.fb-card.is-focused-card .fb-drill-btn.clickable-icon {
+  opacity: 1;
+}
+
+/* [ID 6.7.1] 네이티브 탐색기 행 · 예비 포커싱(밝은 테두리) · 중립 다중 선택 음영 */
+/* -> 테마의 갈색/강색 --nav-item-background-selected 대신 깔끔한 중립 음영과 네이티브 스타일 밝은 테두리를 적용함 */
+.fb-card-body.nav-files-container {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+/* [ID 6.7.34] Vertical·Horizontal 고정 스크롤 본문 페인트 격리 -> 호버·스크롤 시 바깥 보드 전체 재계산 차단 (Flow 다단은 제외) */
+.fb-layout-vertical .fb-card-body.nav-files-container,
+.fb-layout-horizontal .fb-card-body.nav-files-container {
+  contain: layout style paint;
+}
+/* [ID 6.7.29] Vertical·Horizontal 카드 내부 세로 스크롤바도 평소 숨김 · 호버 시 슬림 표시 (클릭 8px · 시각 6px)
+   -> Obsidian app.css의 box-shadow: inset 및 --scrollbar-thumb-bg 변수를 제거해 비호버 시 완전히 숨김. */
+.fb-shell .fb-card-body.nav-files-container {
+  --scrollbar-bg: transparent;
+  --scrollbar-thumb-bg: transparent;
+  --scrollbar-active-thumb-bg: transparent;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+body .fb-shell .fb-card-body.nav-files-container::-webkit-scrollbar {
+  width: 8px;
+  background-color: transparent;
+}
+body .fb-shell .fb-card-body.nav-files-container::-webkit-scrollbar-track {
+  background: transparent;
+  box-shadow: none;
+}
+body .fb-shell .fb-card-body.nav-files-container::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  box-shadow: none;
+  border-radius: 99px;
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+body .fb-shell .fb-card:hover .fb-card-body.nav-files-container::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--text-normal) 22%, transparent);
+  box-shadow: none;
+}
+body .fb-shell .fb-card-body.nav-files-container::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--text-normal) 42%, transparent);
+  box-shadow: none;
+}
+
+/* [ID 6.7.34] 행 호버 0ms 즉각 반응 -> 70ms background/box-shadow CPU 리페인트 누적 제거(옵시디언 기본 탐색기와 동일) */
+.fb-row.tree-item-self {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 27px;
+  padding: 3px 8px;
+  margin: 0;
+  border-radius: var(--radius-s, 5px);
+  font-size: var(--nav-item-size, var(--font-ui-small, 13px));
+  font-weight: var(--nav-item-weight, 400);
+  color: var(--nav-item-color, var(--text-muted));
+}
+
+.fb-row.tree-item-self:hover {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.fb-row.nav-folder-title {
+  color: var(--nav-item-color-highlighted, var(--text-normal));
+  font-weight: 500;
+}
+
+.fb-row.nav-folder-title.is-drag-over,
+.fb-row.nav-folder-title.is-carry-target {
+  background-color: color-mix(in srgb, var(--text-normal) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-normal) 50%, transparent);
+  color: var(--text-normal);
+}
+
+/* [ID 6.7.32] 드래그 하위 폴더 영역 통합 블록 테두리 강조 (0px 레이아웃 튐, Flow·Horizontal·Vertical 공용) */
+.fb-shell .fb-card .fb-row.is-drop-sub-single,
+.fb-shell .fb-card .fb-row.is-drop-sub-start,
+.fb-shell .fb-card .fb-row.is-drop-sub-mid,
+.fb-shell .fb-card .fb-row.is-drop-sub-end {
+  --fb-drop-sub-ring: color-mix(in srgb, var(--interactive-accent) 72%, transparent);
+  background-color: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
+  color: var(--text-normal);
+}
+.fb-shell .fb-card .fb-row.is-drop-sub-single {
+  border-radius: var(--radius-s, 5px);
+  box-shadow: inset 0 0 0 1.5px var(--fb-drop-sub-ring);
+}
+.fb-shell .fb-card .fb-row.is-drop-sub-start {
+  border-radius: 6px 6px 0 0;
+  box-shadow:
+    inset 1.5px 0 0 0 var(--fb-drop-sub-ring),
+    inset -1.5px 0 0 0 var(--fb-drop-sub-ring),
+    inset 0 1.5px 0 0 var(--fb-drop-sub-ring);
+}
+.fb-shell .fb-card .fb-row.is-drop-sub-mid {
+  border-radius: 0;
+  box-shadow:
+    inset 1.5px 0 0 0 var(--fb-drop-sub-ring),
+    inset -1.5px 0 0 0 var(--fb-drop-sub-ring);
+}
+.fb-shell .fb-card .fb-row.is-drop-sub-end {
+  border-radius: 0 0 6px 6px;
+  box-shadow:
+    inset 1.5px 0 0 0 var(--fb-drop-sub-ring),
+    inset -1.5px 0 0 0 var(--fb-drop-sub-ring),
+    inset 0 -1.5px 0 0 var(--fb-drop-sub-ring);
+}
+
+/* 다중 선택된 항목: 갈색 등 테마 강색 대신 차분한 중립 음영 */
+.fb-shell .fb-card .fb-row.tree-item-self.is-selected {
+  background-color: color-mix(in srgb, var(--text-normal) 11%, transparent);
+  color: var(--text-normal);
+}
+
+/* 예비 포커싱(커서): 네이티브 탐색기처럼 깔끔한 밝은 테두리 + 은은한 음영 */
+.fb-shell .fb-card .fb-row.tree-item-self.is-focused {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-normal) 38%, transparent);
+}
+.fb-shell .fb-card .fb-row.tree-item-self.is-selected.is-focused {
+  background-color: color-mix(in srgb, var(--text-normal) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-normal) 50%, transparent);
+}
+
+/* [ID 6.7.4] Cmd+X 잘라내기 대기 항목 시각적 표시 */
+.fb-row.is-cut,
+.fb-card.is-cut {
+  opacity: 0.45;
+}
+
+/* [ID 6.7.33] 하위 폴더 꺽쇠도 옵시디언 코어 svg 회전과 중복되지 않도록 svg 단일 회전(접힘 >, 펼침 v)으로 통일 */
+.fb-row .collapse-icon {
+  position: static;
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--nav-collapse-icon-color, var(--text-faint));
+  flex-shrink: 0;
+}
+.fb-shell .fb-row .collapse-icon svg {
+  width: 12px;
+  height: 12px;
+  transform: rotate(0deg);
+  transition: transform 130ms ease;
+}
+.fb-shell .fb-row .collapse-icon.is-collapsed {
+  transform: none;
+}
+.fb-shell .fb-row .collapse-icon.is-collapsed svg {
+  transform: rotate(-90deg);
+}
+
+.fb-native-icon {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--icon-color, var(--text-faint));
+  flex-shrink: 0;
+}
+.fb-native-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.fb-native-icon img {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  display: block;
+}
+.fb-shell .fb-native-icon .fb-cloned-native-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.fb-shell .fb-native-icon .fb-cloned-native-icon svg,
+.fb-shell .fb-native-icon .fb-cloned-native-icon img {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  display: block;
+}
+.fb-cloned-native-bg-icon {
+  width: 15px;
+  height: 15px;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+.fb-cloned-native-mask-icon {
+  width: 15px;
+  height: 15px;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+  mask-position: center;
+  -webkit-mask-position: center;
+}
+/* [ID 6.7.14] CSS ::before 가상요소 아이콘 미러링용 컨테이너 */
+.fb-mirrored-pseudo-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.fb-row .tree-item-inner {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* [ID 6.7.7] 네이티브 스타일 인라인 이름 바꾸기 입력창 */
+.fb-shell .fb-card input[type="text"].fb-inline-rename-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 22px;
+  padding: 0 5px;
+  margin: 0;
+  font-size: var(--nav-item-size, var(--font-ui-small, 13px));
+  font-weight: inherit;
+  color: var(--text-normal);
+  background-color: var(--background-primary);
+  border: 1px solid var(--interactive-accent);
+  border-radius: var(--radius-s, 4px);
+  box-shadow: none;
+  outline: none;
+}
+
+.fb-row-count {
+  font-size: var(--font-ui-smaller, 11px);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+/* [ID 6.7.28] 폴더 내 상단 고정(Pin) 미니멀 우측 아이콘 & 고정 항목끼리 드래그 순서 삽입선 */
+.fb-row-pin-btn.clickable-icon {
+  padding: 2px;
+  color: var(--text-faint);
+  opacity: 0.72;
+  flex-shrink: 0;
+  transition: opacity 110ms ease, color 110ms ease;
+}
+.fb-row-pin-btn.clickable-icon svg {
+  width: 11px;
+  height: 11px;
+}
+.fb-shell .fb-row .fb-row-pin-btn.clickable-icon:hover {
+  opacity: 1;
+  color: var(--text-normal);
+}
+.fb-row.is-pin-reorder-before {
+  box-shadow: inset 0 2px 0 0 var(--interactive-accent);
+}
+.fb-row.is-pin-reorder-after {
+  box-shadow: inset 0 -2px 0 0 var(--interactive-accent);
+}
+
+/* [ID 6.7.13] 전 모드 하위 폴더 행 우측 진입(→) 버튼 -> 호버·포커스 시 0ms 즉시 표시해 저사양 호버 리페인트 경감 */
+.fb-row-drill-btn.clickable-icon {
+  padding: 2px;
+  opacity: 0;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+.fb-row-drill-btn.clickable-icon svg {
+  width: 12px;
+  height: 12px;
+}
+.fb-row:hover .fb-row-drill-btn.clickable-icon,
+.fb-row.is-focused .fb-row-drill-btn.clickable-icon {
+  opacity: 0.75;
+  pointer-events: auto;
+}
+.fb-shell .fb-row .fb-row-drill-btn.clickable-icon:hover {
+  opacity: 1;
+}
+
+.fb-empty-card,
+.fb-empty-grid {
+  margin: auto;
+  font-size: var(--font-ui-smaller, 12px);
+  color: var(--text-faint);
+  padding: 20px 10px;
+  text-align: center;
+}
+
+/* 다중 선택 & Cmd+방향키 들고 이동 플로팅 바 */
+.fb-selection-bar,
+.fb-carry-pill {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border-hover);
+  box-shadow: var(--shadow-s, 0 8px 24px rgba(0, 0, 0, 0.22));
+  border-radius: 99px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 20;
+}
+.fb-selection-bar {
+  padding: 4px 6px 4px 12px;
+}
+.fb-carry-pill {
+  padding: 6px 14px;
+  font-size: var(--font-ui-smaller, 12px);
+  font-weight: 600;
+  color: var(--text-normal);
+  pointer-events: none;
+}
+.fb-selection-count {
+  font-size: var(--font-ui-smaller, 12px);
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+/* 드래그 고스트 */
+.fb-drag-ghost {
+  position: fixed;
+  top: -9999px;
+  left: -9999px;
+  padding: 6px 11px;
+  border-radius: var(--radius-s, 6px);
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border-hover);
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller, 12px);
+  font-weight: 600;
+  box-shadow: var(--shadow-s, 0 8px 20px rgba(0, 0, 0, 0.28));
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   이름 입력 모달
+   ========================================================================== */
+.modal.fb-prompt-modal {
+  width: min(390px, 90vw);
+  padding: 18px 20px 16px;
+}
+.modal.fb-prompt-modal > .modal-close-button {
+  display: none;
+}
+.fb-prompt-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.fb-prompt-title {
+  font-size: var(--font-ui-medium, 14px);
+  font-weight: 600;
+  color: var(--text-normal);
+}
+.fb-prompt-dest {
+  font-size: var(--font-ui-smaller, 11px);
+  color: var(--text-muted);
+  background-color: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  padding: 2px 8px;
+  border-radius: 99px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fb-prompt-input {
+  width: 100%;
+  margin-bottom: 14px;
+}
+.fb-prompt-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ==========================================================================
+   [ID 6.7.17] 단축키 치트시트 (? 모달 & 설정 탭 공용)
+   ========================================================================== */
+.modal.fb-shortcut-modal {
+  width: min(720px, 92vw);
+  max-height: 82vh;
+  padding: 18px 22px 20px;
+}
+.fb-shortcut-modal-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--divider-color, var(--background-modifier-border));
+}
+.fb-shortcut-modal-title {
+  font-size: var(--font-ui-medium, 15px);
+  font-weight: 600;
+  color: var(--text-normal);
+}
+.fb-shortcut-modal-hint {
+  font-size: var(--font-ui-smaller, 11.5px);
+  color: var(--text-faint);
+}
+.fb-settings-shortcuts {
+  margin-top: 8px;
+}
+.fb-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 14px;
+}
+.fb-shortcut-group {
+  background-color: var(--background-secondary);
+  border: 1px solid var(--divider-color, var(--background-modifier-border));
+  border-radius: var(--radius-m, 8px);
+  padding: 10px 12px;
+}
+.fb-shortcut-group-title {
+  font-size: var(--font-ui-smaller, 12px);
+  font-weight: 600;
+  color: var(--text-normal);
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--divider-color, var(--background-modifier-border)) 70%, transparent);
+}
+.fb-shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fb-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--font-ui-smaller, 12px);
+  line-height: 1.35;
+}
+.fb-shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.fb-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 20px;
+  padding: 1px 6px;
+  border-radius: var(--radius-s, 4px);
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border-hover);
+  box-shadow: 0 1px 0 var(--background-modifier-border);
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-normal);
+  white-space: nowrap;
+}
+.fb-kbd-plus {
+  font-size: 10px;
+  color: var(--text-faint);
+}
+.fb-shortcut-desc {
+  color: var(--text-muted);
+  text-align: right;
+  min-width: 0;
+}
+
+/* [ID 6.7.22] 탭 상단 헤더(.view-actions) 우측 유틸리티 버튼(볼트·북마크·설정)과 기본 액션 사이 구분선 */
+.view-actions .fb-header-utility-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background-color: var(--background-modifier-border);
+  opacity: 0.75;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+.view-actions .fb-header-utility-sep:last-child {
+  display: none;
+}
+
+/* [ID 6.7.23] 파일·폴더 이름 텍스트 전용 마일드 형광펜 & 굵게(Bold) 강조 + 키보드 팔레트 팝업 */
+.fb-name-label {
+  display: inline;
+}
+.fb-name-label.fb-hl-gray,
+.fb-name-label.fb-hl-yellow,
+.fb-name-label.fb-hl-green,
+.fb-name-label.fb-hl-blue,
+.fb-name-label.fb-hl-purple,
+.fb-name-label.fb-hl-pink,
+.fb-name-label.fb-hl-orange,
+.fb-card-title.fb-hl-gray,
+.fb-card-title.fb-hl-yellow,
+.fb-card-title.fb-hl-green,
+.fb-card-title.fb-hl-blue,
+.fb-card-title.fb-hl-purple,
+.fb-card-title.fb-hl-pink,
+.fb-card-title.fb-hl-orange {
+  padding: 1px 5px;
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.fb-hl-gray {
+  background-color: color-mix(in srgb, var(--text-normal) 11%, transparent);
+}
+.fb-hl-yellow {
+  background-color: rgba(var(--color-yellow-rgb, 234, 179, 8), 0.24);
+}
+.fb-hl-green {
+  background-color: rgba(var(--color-green-rgb, 34, 197, 94), 0.20);
+}
+.fb-hl-blue {
+  background-color: rgba(var(--color-blue-rgb, 59, 130, 246), 0.20);
+}
+.fb-hl-purple {
+  background-color: rgba(var(--color-purple-rgb, 168, 85, 247), 0.20);
+}
+.fb-hl-pink {
+  background-color: rgba(var(--color-pink-rgb, 236, 72, 153), 0.20);
+}
+.fb-hl-orange {
+  background-color: rgba(var(--color-orange-rgb, 249, 115, 22), 0.22);
+}
+.theme-dark .fb-hl-gray {
+  background-color: color-mix(in srgb, var(--text-normal) 16%, transparent);
+}
+.theme-dark .fb-hl-yellow {
+  background-color: rgba(var(--color-yellow-rgb, 234, 179, 8), 0.23);
+}
+.theme-dark .fb-hl-green {
+  background-color: rgba(var(--color-green-rgb, 34, 197, 94), 0.22);
+}
+.theme-dark .fb-hl-blue {
+  background-color: rgba(var(--color-blue-rgb, 59, 130, 246), 0.25);
+}
+.theme-dark .fb-hl-purple {
+  background-color: rgba(var(--color-purple-rgb, 168, 85, 247), 0.25);
+}
+.theme-dark .fb-hl-pink {
+  background-color: rgba(var(--color-pink-rgb, 236, 72, 153), 0.23);
+}
+.theme-dark .fb-hl-orange {
+  background-color: rgba(var(--color-orange-rgb, 249, 115, 22), 0.23);
+}
+
+.fb-shell .fb-row .fb-name-label.fb-item-bold {
+  font-weight: 700;
+  color: var(--text-normal);
+}
+.fb-shell .fb-row.nav-folder-title .fb-name-label.fb-item-bold,
+.fb-shell .fb-card-header .fb-card-title.fb-item-bold {
+  font-weight: 800;
+  color: var(--text-normal);
+}
+
+/* 키보드 형광펜 팔레트 팝업 (= / ⌘+Shift+H) */
+.fb-hl-palette {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px 6px;
+  border-radius: var(--radius-m, 8px);
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border-hover);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  user-select: none;
+}
+.fb-hl-palette-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.fb-hl-swatch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1.5px solid transparent;
+  background-color: transparent;
+  cursor: pointer;
+  color: var(--text-normal);
+  font-size: 11px;
+  font-weight: 600;
+  transition: transform 90ms ease, border-color 90ms ease, background-color 90ms ease;
+}
+.fb-hl-swatch:hover {
+  transform: translateY(-1px);
+  border-color: var(--background-modifier-border-hover);
+}
+.fb-hl-swatch.is-cursor {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 1px var(--interactive-accent);
+}
+.fb-hl-swatch.is-current::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background-color: var(--text-normal);
+  opacity: 0.75;
+}
+.fb-hl-swatch.is-gray {
+  background-color: color-mix(in srgb, var(--text-normal) 17%, transparent);
+}
+.fb-hl-swatch.is-yellow {
+  background-color: rgba(var(--color-yellow-rgb, 234, 179, 8), 0.36);
+}
+.fb-hl-swatch.is-green {
+  background-color: rgba(var(--color-green-rgb, 34, 197, 94), 0.32);
+}
+.fb-hl-swatch.is-blue {
+  background-color: rgba(var(--color-blue-rgb, 59, 130, 246), 0.32);
+}
+.fb-hl-swatch.is-purple {
+  background-color: rgba(var(--color-purple-rgb, 168, 85, 247), 0.32);
+}
+.fb-hl-swatch.is-pink {
+  background-color: rgba(var(--color-pink-rgb, 236, 72, 153), 0.32);
+}
+.fb-hl-swatch.is-orange {
+  background-color: rgba(var(--color-orange-rgb, 249, 115, 22), 0.34);
+}
+.fb-hl-swatch.is-clear {
+  background-color: var(--background-secondary);
+  border-color: var(--background-modifier-border);
+  color: var(--text-muted);
+}
+.fb-hl-swatch.is-clear.is-cursor {
+  border-color: var(--interactive-accent);
+}
+.fb-hl-palette-hint {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* 우클릭 메뉴 형광펜 색상 점 */
+.fb-menu-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+}
+.fb-menu-swatch.is-gray {
+  background-color: color-mix(in srgb, var(--text-muted) 65%, transparent);
+}
+.fb-menu-swatch.is-yellow {
+  background-color: rgba(var(--color-yellow-rgb, 234, 179, 8), 0.75);
+}
+.fb-menu-swatch.is-green {
+  background-color: rgba(var(--color-green-rgb, 34, 197, 94), 0.72);
+}
+.fb-menu-swatch.is-blue {
+  background-color: rgba(var(--color-blue-rgb, 59, 130, 246), 0.72);
+}
+.fb-menu-swatch.is-purple {
+  background-color: rgba(var(--color-purple-rgb, 168, 85, 247), 0.72);
+}
+.fb-menu-swatch.is-pink {
+  background-color: rgba(var(--color-pink-rgb, 236, 72, 153), 0.72);
+}
+.fb-menu-swatch.is-orange {
+  background-color: rgba(var(--color-orange-rgb, 249, 115, 22), 0.75);
+}
+
+/* [ID 6.7.24] 드래그 리사이즈 전역 커서 및 Flow 스크롤 인디케이터 열 점프 클래스 (인라인 스타일 제거) */
+body.fb-cursor-col-resize {
+  cursor: col-resize;
+}
+body.fb-cursor-row-resize {
+  cursor: row-resize;
+}
+body.fb-cursor-ns-resize {
+  cursor: ns-resize;
+}
+.fb-flow-vscroll-indicator.is-jumping {
+  transition: opacity 160ms ease, background-color 120ms ease;
+}
+
+/* [ID 6.8] 미등록 텍스트 파일 내장 편집 뷰 및 빠른 편집 미지원 파일 안전 안내 뷰 */
+.fb-plain-text-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+  background-color: var(--background-primary);
+}
+.fb-plain-text-banner {
+  padding: 6px 14px;
+  font-size: var(--font-ui-smaller, 12px);
+  color: var(--text-muted);
+  background-color: var(--background-secondary);
+  border-bottom: 1px solid var(--background-modifier-border);
+  flex-shrink: 0;
+}
+.fb-plain-text-banner.is-hidden {
+  display: none;
+}
+.fb-plain-text-editor {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 16px 20px;
+  border: none;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  resize: none;
+  background-color: var(--background-primary);
+  color: var(--text-normal);
+  font-family: var(--font-monospace);
+  font-size: var(--font-text-size, 13.5px);
+  line-height: 1.6;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+}
+.fb-plain-text-editor:focus {
+  box-shadow: none;
+  border: none;
+}
+
+.fb-unsupported-view {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 24px;
+  background-color: var(--background-primary);
+}
+.fb-unsupported-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  max-width: 320px;
+  gap: 8px;
+}
+.fb-unsupported-icon {
+  color: var(--text-faint);
+  margin-bottom: 4px;
+}
+.fb-unsupported-icon svg {
+  width: 36px;
+  height: 36px;
+}
+.fb-unsupported-filename {
+  font-size: var(--font-ui-medium, 14px);
+  font-weight: 600;
+  color: var(--text-normal);
+  word-break: break-word;
+}
+.fb-unsupported-title {
+  font-size: var(--font-ui-small, 13px);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.fb-unsupported-desc {
+  font-size: var(--font-ui-smaller, 12px);
+  color: var(--text-faint);
+  line-height: 1.5;
+  margin-bottom: 6px;
+}
+.fb-unsupported-open-btn {
+  margin-top: 2px;
+}

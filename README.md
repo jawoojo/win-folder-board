@@ -1,7 +1,11 @@
 # Win Folder Board
 
-Windows 11 업무용 초고속 2D Flow 파일 탐색기 (Tauri v2 · Rust · Vanilla TypeScript/CSS).  
-기획·요구사항 전문은 [docs/PRD.md](./docs/PRD.md)를 참고하세요.
+Windows 11 업무용 초고속 2D Flow 파일 탐색기 (Tauri v2 · Rust · Vanilla TypeScript/CSS).
+
+* 제품 요구사항 명세서: [docs/PRD.md](./docs/PRD.md)
+* 플러그인 자산 재활용 & 구현 계획: [docs/PORTING_GUIDE.md](./docs/PORTING_GUIDE.md)
+* AI 협업 및 디자인 규칙서: [AGENTS.md](./AGENTS.md)
+* 목표 UI 레퍼런스: [docs/reference/reference-ui.jpg](./docs/reference/reference-ui.jpg)
 
 ---
 
