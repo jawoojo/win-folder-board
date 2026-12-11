@@ -9,8 +9,11 @@ export function renderStatusBar(container: HTMLElement, state: AppState): void {
   const left = document.createElement("div");
   left.className = "wfb-status-left";
 
-  const entry = state.inspectedEntry;
-  if (entry) {
+  if (state.toastMessage) {
+    left.classList.add("is-toast");
+    left.textContent = state.toastMessage;
+  } else if (state.inspectedEntry) {
+    const entry = state.inspectedEntry;
     const metaParts = [
       entry.name,
       `수정: ${formatFullDate(entry.modifiedMs)}`,
@@ -34,7 +37,7 @@ export function renderStatusBar(container: HTMLElement, state: AppState): void {
   const right = document.createElement("div");
   right.className = "wfb-status-right";
   const platformName = state.basecamp?.platform ?? "";
-  right.textContent = `Ctrl+\\ 사이드바  ·  M 압축 날짜  ·  Alt+Space 호출  ·  ${platformName}`;
+  right.textContent = `P 핀 · = 형광펜 · Ctrl+B 굵게 · Shift+←→ 순서 · Ctrl+Z 취소 · ${platformName}`;
 
   container.appendChild(left);
   container.appendChild(right);

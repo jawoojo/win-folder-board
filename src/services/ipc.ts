@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { BasecampInfo, BoardSnapshot, FsEntry } from "../types";
 
 // [ID 3.0] Tauri 런타임 감지 -> 일반 브라우저(vite dev 단독 미리보기)에서도 크래시 없이 UI 점검 가능
@@ -86,4 +87,46 @@ export async function openRecycleBin(): Promise<void> {
 export async function setGlobalHotkey(shortcut: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("set_global_hotkey", { shortcut });
+}
+
+// [ID 3.9] 활성 탭 경로 및 펼친 하위 폴더 실시간 감시 등록
+export async function watchDirectories(roots: string[], extraSubfolders: string[]): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("watch_directories", { roots, extraSubfolders });
+}
+
+// [ID 3.9] Rust 감시자의 디바운스된 파일 변경 이벤트 구독
+export async function onFsChanged(handler: (watchedRoots: string[]) => void): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const unlisten = await listen<{ watchedRoots: string[] }>("fs-changed", (event) => {
+    handler(event.payload.watchedRoots);
+  });
+  return unlisten;
+}
+
+const PREVIEW_STORAGE_KEY = "win-folder-board-state-v1";
+
+// [ID 7.1] 영속 상태 불러오기 (브라우저 미리보기 모드에서는 localStorage 폴백)
+export async function loadPersistedStateRaw(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return localStorage.getItem(PREVIEW_STORAGE_KEY);
+  }
+  return invoke<string | null>("load_persisted_state");
+}
+
+// [ID 7.1] 영속 상태 원자적 저장
+export async function savePersistedStateRaw(json: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    localStorage.setItem(PREVIEW_STORAGE_KEY, json);
+    return;
+  }
+  await invoke("save_persisted_state", { json });
+}
+
+// [ID 7.2] 14일 유예 GC용 고아 경로 존재 여부 일괄 검사
+export async function findMissingPaths(paths: string[]): Promise<string[]> {
+  if (!isTauriRuntime() || paths.length === 0) return [];
+  return invoke<string[]>("find_missing_paths", { paths });
 }

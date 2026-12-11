@@ -1,8 +1,50 @@
-import type { BasecampInfo, FsEntry, TabState } from "../types";
+import type {
+  BasecampInfo,
+  CardSizeConfig,
+  FileSortMode,
+  FolderCard,
+  FsEntry,
+  HighlightColor,
+  QuickPlace,
+  TabState,
+} from "../types";
+
+// [ID 4.1.1] Flow 열 너비 기본값 및 허용 범위 (픽셀 단위 자유 드래그 조절)
+export const DEFAULT_COLUMN_WIDTH = 260;
+export const MIN_COLUMN_WIDTH = 180;
+export const MAX_COLUMN_WIDTH = 520;
+export const ROW_HEIGHT_PX = 26;
+
+// [ID 6.2] 7색 파스텔 형광펜 팔레트 정의 (단축키 1~7 매핑)
+export const HIGHLIGHT_PALETTE: Array<{
+  id: HighlightColor;
+  key: string;
+  label: string;
+  swatch: string;
+}> = [
+  { id: "gray", key: "1", label: "회색", swatch: "#d4d4d8" },
+  { id: "yellow", key: "2", label: "노랑", swatch: "#fef08a" },
+  { id: "green", key: "3", label: "초록", swatch: "#bbf7d0" },
+  { id: "blue", key: "4", label: "파랑", swatch: "#bfdbfe" },
+  { id: "purple", key: "5", label: "보라", swatch: "#e9d5ff" },
+  { id: "pink", key: "6", label: "분홍", swatch: "#fbcfe8" },
+  { id: "orange", key: "7", label: "주황", swatch: "#fed7aa" },
+];
+
+// [ID 6.4] 통합 Ctrl+Z 실행 취소 스냅샷 (메타데이터 조작 일괄 복원)
+export interface UndoSnapshot {
+  label: string;
+  folderOrder: Record<string, string[]>;
+  cardSizes: Record<string, CardSizeConfig>;
+  pinnedItems: Record<string, string[]>;
+  highlights: Record<string, HighlightColor>;
+  boldItems: string[];
+}
 
 // [ID 5.1] 앱 전역 UI 상태 저장소 (Vanilla TS 경량 단일 스토어)
 export interface AppState {
   basecamp: BasecampInfo | null;
+  favorites: QuickPlace[];
   tabs: TabState[];
   activeTabId: string | null;
   // [ID 4.4] 2개 탭 나란히 보기(Dual Split Toggle) 보조 탭 ID
@@ -14,6 +56,28 @@ export interface AppState {
   pinnedTabOpensNewTab: boolean;
   // [ID 4.6] Flow 카드 내 5글자 압축 날짜 표시 토글
   showCompactDate: boolean;
+  // [ID 6.1] 파일 기본 정렬 모드 (기본값: 최근 수정순)
+  fileSortMode: FileSortMode;
+  // [ID 4.1.1] Flow 열 너비(px)
+  columnWidth: number;
+  // [ID 6.1] 루트별 폴더 카드 자유 순서 (rootPath -> cardPath[])
+  folderOrder: Map<string, string[]>;
+  // [ID 4.1.2] 카드별 크기 프리셋 + 높이 강제 고정 설정 (cardPath -> config)
+  cardSizes: Map<string, CardSizeConfig>;
+  // [ID 6.2] 폴더 내 상단 핀 고정 목록 (parentPath -> itemPath[] 순서 유지)
+  pinnedItems: Map<string, string[]>;
+  // [ID 6.2] 7색 파스텔 형광펜 적용 맵 (path -> color)
+  highlights: Map<string, HighlightColor>;
+  lastHighlightColor: HighlightColor;
+  // [ID 6.2] 굵게 적용 경로 집합
+  boldItems: Set<string>;
+  // [ID 7.2] 14일 유예 GC용 누락 최초 감지 시각 맵 (path -> timestamp ms)
+  missingSince: Map<string, number>;
+  lastGcAt: number;
+  // [ID 6.4] 통합 실행 취소 스택 (최대 50개)
+  undoStack: UndoSnapshot[];
+  // [ID 6.4] 상태바 일시 피드백 메시지 (예: "실행 취소: 형광펜 적용")
+  toastMessage: string | null;
   // [ID 4.7] 하단 상태바 표시용 현재 호버/포커스 항목
   inspectedEntry: FsEntry | null;
   // [ID 4.1] 카드 내 펼쳐진 하위 폴더 캐시 (path -> children)
@@ -41,6 +105,7 @@ export function createTab(rootPath: string, title: string, pinned = false): TabS
 export function createInitialState(): AppState {
   return {
     basecamp: null,
+    favorites: [],
     tabs: [],
     activeTabId: null,
     splitEnabled: false,
@@ -48,6 +113,18 @@ export function createInitialState(): AppState {
     sidebarOpen: true,
     pinnedTabOpensNewTab: true,
     showCompactDate: false,
+    fileSortMode: "modified",
+    columnWidth: DEFAULT_COLUMN_WIDTH,
+    folderOrder: new Map(),
+    cardSizes: new Map(),
+    pinnedItems: new Map(),
+    highlights: new Map(),
+    lastHighlightColor: "yellow",
+    boldItems: new Set(),
+    missingSince: new Map(),
+    lastGcAt: 0,
+    undoStack: [],
+    toastMessage: null,
     inspectedEntry: null,
     expandedSubfolders: new Map(),
     collapsedCards: new Set(),
@@ -63,4 +140,80 @@ export function getSecondaryTab(state: AppState): TabState | null {
   const candidate = state.tabs.find((t) => t.id === state.secondaryTabId && t.id !== state.activeTabId);
   if (candidate) return candidate;
   return state.tabs.find((t) => t.id !== state.activeTabId) ?? null;
+}
+
+export function getCardSizeConfig(state: AppState, cardPath: string): CardSizeConfig {
+  return state.cardSizes.get(cardPath) ?? { preset: "m", locked: false };
+}
+
+// [ID 6.1] 루트별 저장된 자유 순서를 카드 배열에 적용 (루트 직속 파일 카드는 항상 맨 앞 유지)
+export function getOrderedCards(state: AppState, rootPath: string, cards: FolderCard[]): FolderCard[] {
+  const rootFilesCard = cards.find((c) => c.isRootFiles);
+  const folderCards = cards.filter((c) => !c.isRootFiles);
+  const savedOrder = state.folderOrder.get(rootPath);
+
+  if (savedOrder && savedOrder.length > 0) {
+    const rank = new Map<string, number>();
+    savedOrder.forEach((p, idx) => rank.set(p, idx));
+    folderCards.sort((a, b) => {
+      const ra = rank.get(a.path);
+      const rb = rank.get(b.path);
+      if (ra !== undefined && rb !== undefined) return ra - rb;
+      if (ra !== undefined) return -1;
+      if (rb !== undefined) return 1;
+      return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    });
+  }
+
+  return rootFilesCard ? [rootFilesCard, ...folderCards] : folderCards;
+}
+
+// [ID 6.1] 카드/폴더 내 항목 정렬 -> 상단 핀 고정 항목을 고정 순서(1->2->3)대로 맨 위에 배치 후 나머지는 선택 정렬
+export function getOrderedEntries(
+  state: AppState,
+  parentPath: string,
+  entries: FsEntry[],
+): FsEntry[] {
+  const pinnedList = state.pinnedItems.get(parentPath) ?? [];
+  const pinRank = new Map<string, number>();
+  pinnedList.forEach((p, idx) => pinRank.set(p, idx));
+
+  const copy = [...entries];
+  copy.sort((a, b) => {
+    const pa = pinRank.get(a.path);
+    const pb = pinRank.get(b.path);
+    if (pa !== undefined && pb !== undefined) return pa - pb;
+    if (pa !== undefined) return -1;
+    if (pb !== undefined) return 1;
+
+    if (state.fileSortMode === "name") {
+      return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    }
+    return (
+      b.modifiedMs - a.modifiedMs ||
+      a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+    );
+  });
+  return copy;
+}
+
+export function isItemPinned(state: AppState, parentPath: string, itemPath: string): boolean {
+  const list = state.pinnedItems.get(parentPath);
+  return Boolean(list && list.includes(itemPath));
+}
+
+// [ID 4.7] 경로로 현재 탭의 FsEntry 빠른 조회 (키보드 포커스 이동 시 상태바 갱신용)
+export function findEntryByPath(state: AppState, tab: TabState | null, itemPath: string | null): FsEntry | null {
+  if (!tab?.snapshot || !itemPath) return null;
+  for (const card of tab.snapshot.cards) {
+    for (const item of card.items) {
+      if (item.path === itemPath) return item;
+    }
+  }
+  for (const children of state.expandedSubfolders.values()) {
+    for (const child of children) {
+      if (child.path === itemPath) return child;
+    }
+  }
+  return null;
 }

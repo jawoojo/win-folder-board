@@ -11,6 +11,7 @@
   --border-subtle: rgba(15, 23, 42, 0.08);
   --border-guide: rgba(15, 23, 42, 0.11);
   --border-focus: rgba(59, 130, 246, 0.42);
+  --border-locked: rgba(15, 23, 42, 0.12);
 
   --text-primary: #18181b;
   --text-secondary: #52525b;
@@ -20,6 +21,7 @@
   --font-sans: "Pretendard Variable", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
   --radius-sm: 5px;
   --radius-md: 8px;
+  --flow-col-width: 260px;
 }
 
 * {
@@ -40,6 +42,14 @@ body {
   font-size: 13px;
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
+}
+
+body.is-col-resizing {
+  cursor: col-resize !important;
+}
+
+body.is-row-resizing {
+  cursor: ns-resize !important;
 }
 
 .wfb-shell {
@@ -156,7 +166,7 @@ body {
 .wfb-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 38px;
   padding: 0 10px;
   background: var(--bg-surface);
@@ -175,17 +185,40 @@ body {
   color: var(--text-secondary);
   font-size: 12px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
-.wfb-icon-btn:hover {
+.wfb-icon-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+.wfb-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .wfb-icon-btn.is-active {
   background: var(--bg-active);
   color: var(--accent);
   border-color: rgba(37, 99, 235, 0.22);
+}
+
+.wfb-toolbar-select {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.wfb-toolbar-select:hover {
+  border-color: var(--border-focus);
+  color: var(--text-primary);
 }
 
 .wfb-breadcrumb {
@@ -238,6 +271,40 @@ body {
   letter-spacing: 0.02em;
 }
 
+.wfb-sidebar-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 4px;
+}
+
+.wfb-sidebar-add-btn,
+.wfb-sidebar-remove-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.wfb-sidebar-add-btn:hover,
+.wfb-sidebar-remove-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.wfb-sidebar-remove-btn {
+  margin-left: auto;
+  opacity: 0;
+}
+
+.wfb-sidebar-item:hover .wfb-sidebar-remove-btn {
+  opacity: 1;
+}
+
 .wfb-sidebar-item {
   display: flex;
   align-items: center;
@@ -283,7 +350,7 @@ body {
   min-width: 0;
   height: 100%;
   overflow: auto;
-  padding: 16px 18px;
+  padding: 16px 20px;
 }
 
 .wfb-panes.is-split .wfb-pane + .wfb-pane {
@@ -291,23 +358,44 @@ body {
 }
 
 .wfb-flow {
-  column-width: 260px;
-  column-gap: 20px;
+  column-width: var(--flow-col-width, 260px);
+  column-gap: 22px;
   column-fill: auto;
 }
 
 /* [ID 4.1] 평소 테두리 없는 미니멀 카드 + 포커스 시 은은한 강조 테두리 및 좌측 가이드선 자동 숨김 */
 .wfb-card {
+  position: relative;
   break-inside: avoid;
-  margin-bottom: 16px;
-  padding: 6px 6px 8px;
+  margin-bottom: 14px;
+  padding: 6px 6px 2px;
   border-radius: var(--radius-md);
   border: 1px solid transparent;
+}
+
+/* [ID 4.1.2] 높이 강제 고정 카드 -> 빈 영역까지 깔끔한 격자 감각 제공 */
+.wfb-card.is-height-locked {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: var(--border-locked);
 }
 
 .wfb-card.is-focused {
   background: var(--bg-card-focus);
   border-color: var(--border-focus);
+}
+
+.wfb-card.is-dragging,
+.wfb-row.is-dragging {
+  opacity: 0.45;
+}
+
+.wfb-card.is-drag-over-card {
+  box-shadow: inset 0 2px 0 0 var(--accent);
+  background: rgba(37, 99, 235, 0.05);
+}
+
+.wfb-row.is-drag-over-row {
+  box-shadow: inset 0 2px 0 0 var(--accent);
 }
 
 .wfb-card-header {
@@ -321,6 +409,10 @@ body {
 
 .wfb-card-header:hover {
   background: var(--bg-hover);
+}
+
+.wfb-card-header.is-focused {
+  background: var(--bg-active);
 }
 
 .wfb-chevron {
@@ -338,6 +430,11 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
+}
+
+.wfb-card-lock-badge {
+  font-size: 10px;
+  opacity: 0.7;
 }
 
 .wfb-card-count {
@@ -359,7 +456,8 @@ body {
 
 .wfb-card-header:hover .wfb-card-enter,
 .wfb-card.is-focused .wfb-card-enter,
-.wfb-row:hover .wfb-row-enter {
+.wfb-row:hover .wfb-row-enter,
+.wfb-row.is-focused .wfb-row-enter {
   opacity: 1;
 }
 
@@ -369,21 +467,96 @@ body {
   color: var(--accent);
 }
 
+/* [ID 1.3] 스크롤 카드 본문 페인트 격리(contain) -> 저사양 PC 스크롤 반응성 확보 */
 .wfb-card-body {
   margin-top: 3px;
   margin-left: 10px;
   padding-left: 6px;
+  padding-right: 2px;
   border-left: 1px solid var(--border-guide);
+  contain: layout style;
 }
 
 .wfb-card.is-focused .wfb-card-body,
-.wfb-card.is-root-card .wfb-card-body {
+.wfb-card.is-root-card .wfb-card-body,
+.wfb-card.is-height-locked .wfb-card-body {
   border-left-color: transparent;
 }
 
-.wfb-card.is-root-card .wfb-card-body {
+.wfb-card.is-root-card .wfb-card-body,
+.wfb-card.is-height-locked .wfb-card-body {
   margin-left: 0;
-  padding-left: 0;
+  padding-left: 2px;
+}
+
+/* [ID 4.1.2] 카드 하단 투명 호버 존 -> 평소 완전 숨김, 호버·드래그 시 프리셋/고정/↕ 핸들 노출 */
+.wfb-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 22px;
+  margin-top: 3px;
+  padding: 0 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.wfb-card:hover .wfb-card-footer,
+.wfb-card.is-height-dragging .wfb-card-footer {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.wfb-preset-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.wfb-preset-btn,
+.wfb-height-drag {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-family: inherit;
+  padding: 1px 5px;
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 1.3;
+}
+
+.wfb-preset-btn:hover,
+.wfb-height-drag:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.wfb-preset-btn.is-active {
+  background: var(--bg-active);
+  color: var(--accent);
+  border-color: rgba(37, 99, 235, 0.2);
+  font-weight: 600;
+}
+
+.wfb-height-drag {
+  cursor: ns-resize;
+}
+
+/* [ID 4.1.1] 열 사이 우측 투명 리사이즈 스트립 */
+.wfb-col-resizer {
+  position: absolute;
+  top: 4px;
+  right: -13px;
+  bottom: 4px;
+  width: 10px;
+  cursor: col-resize;
+  border-radius: 4px;
+}
+
+.wfb-col-resizer:hover {
+  background: rgba(37, 99, 235, 0.16);
 }
 
 /* [ID 1.3] 파일 행 0ms 즉각 호버 반응 (transition 의도적 배제) */
@@ -424,6 +597,131 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12.8px;
+}
+
+/* [ID 6.2] 7색 파스텔 형광펜 & 굵게(Bold) 강조 스타일 */
+.wfb-name-text {
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+.wfb-name-text.is-bold {
+  font-weight: 700;
+}
+
+.wfb-name-text.hl-gray {
+  background: rgba(212, 212, 216, 0.72);
+}
+.wfb-name-text.hl-yellow {
+  background: rgba(254, 240, 138, 0.85);
+}
+.wfb-name-text.hl-green {
+  background: rgba(187, 247, 208, 0.82);
+}
+.wfb-name-text.hl-blue {
+  background: rgba(191, 219, 254, 0.85);
+}
+.wfb-name-text.hl-purple {
+  background: rgba(233, 213, 255, 0.85);
+}
+.wfb-name-text.hl-pink {
+  background: rgba(251, 207, 232, 0.85);
+}
+.wfb-name-text.hl-orange {
+  background: rgba(254, 215, 170, 0.88);
+}
+
+/* [ID 6.2] 미니멀 우측 압정 아이콘 -> 고정 항목은 항상 작게 노출, 미고정 항목은 호버 시만 표시 */
+.wfb-row-pin {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 10px;
+  opacity: 0;
+  flex-shrink: 0;
+}
+
+.wfb-row-pin.is-pinned {
+  opacity: 0.78;
+}
+
+.wfb-row:hover .wfb-row-pin {
+  opacity: 0.45;
+}
+
+.wfb-row:hover .wfb-row-pin.is-pinned,
+.wfb-row-pin:hover {
+  opacity: 1 !important;
+}
+
+/* [ID 6.2] 7색 파스텔 형광펜 플로팅 팔레트 */
+.wfb-hl-palette {
+  position: fixed;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+.wfb-hl-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.wfb-hl-swatch:hover {
+  background: var(--bg-hover);
+}
+
+.wfb-hl-swatch.is-selected {
+  border-color: var(--accent);
+  background: var(--bg-active);
+}
+
+.wfb-hl-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+}
+
+.wfb-hl-key {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wfb-hl-clear {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-family: inherit;
+  padding: 3px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  margin-left: 2px;
+}
+
+.wfb-hl-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.wfb-status-left.is-toast {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .wfb-row-date {

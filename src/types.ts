@@ -40,6 +40,53 @@ export interface BasecampInfo {
   platform: string;
 }
 
+// [ID 4.1.2] Flow 카드 크기 프리셋 및 높이 강제 고정 설정
+// -> locked=true 시 파일이 0~3개여도 지정 높이를 유지하여 별도 Horizontal 모드 없이 격자 배치 가능
+export type CardSizePreset = "s" | "m" | "l" | "inf" | "custom";
+
+export interface CardSizeConfig {
+  preset: CardSizePreset;
+  rows?: number;
+  locked?: boolean;
+}
+
+// [ID 6.2] 7색 파스텔 형광펜 색상 키
+export type HighlightColor = "gray" | "yellow" | "green" | "blue" | "purple" | "pink" | "orange";
+
+// [ID 6.1] 파일 정렬 모드 (기본: 최근 수정순, 1클릭 이름순 토글)
+export type FileSortMode = "modified" | "name";
+
+// [ID 6.1] 1회성 폴더 정렬 기준 (정렬 잠금 없음 -> 정렬 직후 자유 드래그 가능)
+export type FolderOneShotSort = "name-asc" | "name-desc" | "count-desc" | "modified-desc";
+
+// [ID 7.1] state.json 영속 스키마 (완전 비파괴 로컬 메타데이터)
+export interface PersistedTabRecord {
+  rootPath: string;
+  title: string;
+  pinned: boolean;
+}
+
+export interface PersistedState {
+  version: 1;
+  columnWidth: number;
+  sidebarOpen: boolean;
+  showCompactDate: boolean;
+  fileSortMode: FileSortMode;
+  lastHighlightColor: HighlightColor;
+  favorites: QuickPlace[];
+  tabs: PersistedTabRecord[];
+  activeTabIndex: number;
+  splitEnabled: boolean;
+  folderOrder: Record<string, string[]>;
+  cardSizes: Record<string, CardSizeConfig>;
+  collapsedCards: string[];
+  pinnedItems: Record<string, string[]>;
+  highlights: Record<string, HighlightColor>;
+  boldItems: string[];
+  missingSince: Record<string, number>;
+  lastGcAt: number;
+}
+
 // [ID 5.1] 브라우저형 탭 상태 모델
 export interface TabState {
   id: string;

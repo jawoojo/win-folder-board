@@ -4,6 +4,8 @@ import type { QuickPlace } from "../types";
 
 export interface SidebarCallbacks {
   onNavigate: (path: string, label: string, openInNewTab: boolean) => void;
+  onAddCurrentToFavorites: () => void;
+  onRemoveFavorite: (path: string) => void;
   onOpenRecycleBin: () => void;
 }
 
@@ -19,49 +21,44 @@ export function renderSidebar(container: HTMLElement, state: AppState, cb: Sideb
 
   const activePath = getActiveTab(state)?.rootPath ?? "";
 
-  const buildSection = (title: string, items: QuickPlace[], icon: string) => {
-    const section = document.createElement("div");
-    section.className = "wfb-sidebar-section";
+  // ⭐ 즐겨찾기 섹션 (+ 현재 폴더 추가 & 개별 제거 지원)
+  const favSection = document.createElement("div");
+  favSection.className = "wfb-sidebar-section";
 
-    const heading = document.createElement("div");
-    heading.className = "wfb-sidebar-heading";
-    heading.textContent = title;
-    section.appendChild(heading);
+  const favHeading = document.createElement("div");
+  favHeading.className = "wfb-sidebar-heading-row";
+  const favTitle = document.createElement("span");
+  favTitle.className = "wfb-sidebar-heading";
+  favTitle.textContent = "즐겨찾기";
+  favHeading.appendChild(favTitle);
 
-    for (const item of items) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `wfb-sidebar-item${activePath === item.path ? " is-active" : ""}`;
-      btn.title = `${item.path} (Ctrl+클릭 또는 휠 클릭: 새 탭)`;
+  const addFavBtn = document.createElement("button");
+  addFavBtn.type = "button";
+  addFavBtn.className = "wfb-sidebar-add-btn";
+  addFavBtn.textContent = "+";
+  addFavBtn.title = "현재 열려 있는 폴더를 즐겨찾기에 추가";
+  addFavBtn.addEventListener("click", cb.onAddCurrentToFavorites);
+  favHeading.appendChild(addFavBtn);
+  favSection.appendChild(favHeading);
 
-      const ico = document.createElement("span");
-      ico.className = "wfb-sidebar-icon";
-      ico.textContent = icon;
-      btn.appendChild(ico);
+  for (const item of state.favorites) {
+    favSection.appendChild(createPlaceRow(item, "⭐", activePath, cb, true));
+  }
+  container.appendChild(favSection);
 
-      const text = document.createElement("span");
-      text.className = "wfb-sidebar-label";
-      text.textContent = item.label;
-      btn.appendChild(text);
+  // 💻 내 PC 섹션
+  const driveSection = document.createElement("div");
+  driveSection.className = "wfb-sidebar-section";
 
-      btn.addEventListener("click", (e) => {
-        cb.onNavigate(item.path, item.label, e.ctrlKey || e.metaKey);
-      });
-      btn.addEventListener("mousedown", (e) => {
-        if (e.button === 1) {
-          e.preventDefault();
-          cb.onNavigate(item.path, item.label, true);
-        }
-      });
+  const driveHeading = document.createElement("div");
+  driveHeading.className = "wfb-sidebar-heading";
+  driveHeading.textContent = "내 PC";
+  driveSection.appendChild(driveHeading);
 
-      section.appendChild(btn);
-    }
-
-    container.appendChild(section);
-  };
-
-  buildSection("즐겨찾기", state.basecamp.favorites, "⭐");
-  buildSection("내 PC", state.basecamp.drives, "💻");
+  for (const item of state.basecamp.drives) {
+    driveSection.appendChild(createPlaceRow(item, "💻", activePath, cb, false));
+  }
+  container.appendChild(driveSection);
 
   // [ID 3.8] 휴지통 바로가기 섹션 (향후 드래그 드롭 삭제 타깃 연동 예정)
   const systemSection = document.createElement("div");
@@ -75,4 +72,51 @@ export function renderSidebar(container: HTMLElement, state: AppState, cb: Sideb
   systemSection.appendChild(trashBtn);
 
   container.appendChild(systemSection);
+}
+
+function createPlaceRow(
+  item: QuickPlace,
+  icon: string,
+  activePath: string,
+  cb: SidebarCallbacks,
+  removable: boolean,
+): HTMLElement {
+  const row = document.createElement("div");
+  row.className = `wfb-sidebar-item${activePath === item.path ? " is-active" : ""}`;
+  row.title = `${item.path} (Ctrl+클릭 또는 휠 클릭: 새 탭)`;
+
+  const ico = document.createElement("span");
+  ico.className = "wfb-sidebar-icon";
+  ico.textContent = icon;
+  row.appendChild(ico);
+
+  const text = document.createElement("span");
+  text.className = "wfb-sidebar-label";
+  text.textContent = item.label;
+  row.appendChild(text);
+
+  row.addEventListener("click", (e) => {
+    cb.onNavigate(item.path, item.label, e.ctrlKey || e.metaKey);
+  });
+  row.addEventListener("mousedown", (e) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      cb.onNavigate(item.path, item.label, true);
+    }
+  });
+
+  if (removable) {
+    const rmBtn = document.createElement("button");
+    rmBtn.type = "button";
+    rmBtn.className = "wfb-sidebar-remove-btn";
+    rmBtn.textContent = "×";
+    rmBtn.title = "즐겨찾기에서 제거";
+    rmBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      cb.onRemoveFavorite(item.path);
+    });
+    row.appendChild(rmBtn);
+  }
+
+  return row;
 }

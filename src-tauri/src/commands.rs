@@ -1,11 +1,13 @@
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::models::{BasecampInfo, BoardSnapshot, FolderCard, FsEntry, QuickPlace};
 use crate::platform;
+use crate::storage;
+use crate::watcher::DirWatcherState;
 
 // [ID 3.3] 단일 카드 초기 로딩 상한 -> 초대형 폴더(System32 등) 진입 시 프리징 방지(가상 스크롤 연동 전 안전선)
 const CARD_INITIAL_ITEM_LIMIT: usize = 300;
@@ -249,4 +251,32 @@ pub fn set_global_hotkey(app: AppHandle, shortcut: String) -> Result<(), String>
         }
     })
     .map_err(|e| format!("단축키 '{shortcut}' 등록 실패: {e}"))
+}
+
+// [ID 3.9] 활성 탭 경로 및 펼친 하위 폴더 실시간 감시 등록
+#[tauri::command]
+pub fn watch_directories(
+    watcher: State<'_, DirWatcherState>,
+    roots: Vec<String>,
+    extra_subfolders: Vec<String>,
+) -> Result<(), String> {
+    watcher.set_roots(roots, extra_subfolders)
+}
+
+// [ID 7.1] 영속 상태(state.json) 불러오기
+#[tauri::command]
+pub fn load_persisted_state() -> Result<Option<String>, String> {
+    storage::read_state_json()
+}
+
+// [ID 7.1] 영속 상태(state.json) 원자적 저장
+#[tauri::command]
+pub fn save_persisted_state(json: String) -> Result<(), String> {
+    storage::write_state_json(&json)
+}
+
+// [ID 7.2] 14일 유예 GC용 고아 경로 존재 여부 검사
+#[tauri::command]
+pub fn find_missing_paths(paths: Vec<String>) -> Vec<String> {
+    storage::find_missing_paths(paths)
 }
