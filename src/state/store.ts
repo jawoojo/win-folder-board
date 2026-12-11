@@ -84,6 +84,8 @@ export interface AppState {
   expandedSubfolders: Map<string, FsEntry[]>;
   // [ID 4.1] 접힌 카드 경로 집합
   collapsedCards: Set<string>;
+  // [ID 4.1.3] Flow 가상 윈도우 스크롤 오프셋 (`tabId::cardPath` -> 시작 행 인덱스)
+  cardWindowOffsets: Map<string, number>;
 }
 
 let tabCounter = 1;
@@ -128,6 +130,7 @@ export function createInitialState(): AppState {
     inspectedEntry: null,
     expandedSubfolders: new Map(),
     collapsedCards: new Set(),
+    cardWindowOffsets: new Map(),
   };
 }
 
@@ -200,6 +203,35 @@ export function getOrderedEntries(
 export function isItemPinned(state: AppState, parentPath: string, itemPath: string): boolean {
   const list = state.pinnedItems.get(parentPath);
   return Boolean(list && list.includes(itemPath));
+}
+
+// [ID 4.1.3] Flow 가상 윈도우용 카드 평탄화 행 목록 (펼쳐진 하위 폴더 포함, 핀/정렬 반영)
+export interface FlatCardRow {
+  entry: FsEntry;
+  depth: number;
+  parentPath: string;
+}
+
+export function flattenCardRows(state: AppState, card: FolderCard): FlatCardRow[] {
+  const result: FlatCardRow[] = [];
+
+  const visit = (parentPath: string, entries: FsEntry[], depth: number) => {
+    const ordered = getOrderedEntries(state, parentPath, entries);
+    for (const entry of ordered) {
+      result.push({ entry, depth, parentPath });
+      if (entry.isDir && state.expandedSubfolders.has(entry.path)) {
+        const children = state.expandedSubfolders.get(entry.path) ?? [];
+        visit(entry.path, children, depth + 1);
+      }
+    }
+  };
+
+  visit(card.path, card.items, 0);
+  return result;
+}
+
+export function cardWindowKey(tabId: string, cardPath: string): string {
+  return `${tabId}::${cardPath}`;
 }
 
 // [ID 4.7] 경로로 현재 탭의 FsEntry 빠른 조회 (키보드 포커스 이동 시 상태바 갱신용)

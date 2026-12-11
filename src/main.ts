@@ -27,7 +27,8 @@ import {
   getSecondaryTab,
 } from "./state/store";
 import type { CardSizePreset, FolderOneShotSort, FsEntry, HighlightColor } from "./types";
-import { renderBoardPanes } from "./ui/flow-board";
+import type { FlowBoardCallbacks } from "./ui/flow-board";
+import { renderBoardPanes, scrollCardWindowInPlace } from "./ui/flow-board";
 import { createHighlightPalette } from "./ui/highlight-palette";
 import { applyFocusDom, bindKeyboardNavigation } from "./ui/keyboard";
 import { renderSidebar } from "./ui/sidebar";
@@ -382,6 +383,64 @@ function renderToolbar(): void {
   toolbarEl.appendChild(refreshBtn);
 }
 
+function createBoardCallbacks(): FlowBoardCallbacks {
+  return {
+    onFocusPane: (tabId) => {
+      if (state.activeTabId !== tabId) {
+        state.secondaryTabId = state.activeTabId;
+        state.activeTabId = tabId;
+        scheduleSave(state);
+        renderAll();
+      }
+    },
+    onEnterFolder: (tabId, folderPath, folderName, forceNewTab) => {
+      enterFolder(tabId, folderPath, folderName, forceNewTab);
+    },
+    onOpenFile: (entry: FsEntry) => {
+      void openItem(entry.path);
+    },
+    onToggleCardCollapse: (cardPath) => {
+      toggleCardCollapse(cardPath);
+    },
+    onToggleSubfolder: (folderPath) => {
+      void toggleSubfolder(folderPath);
+    },
+    onInspectEntry: (entry) => {
+      state.inspectedEntry = entry;
+      renderStatusBar(statusBarEl, state);
+    },
+    onFocusCardItem: (tabId, cardPath, itemPath) => {
+      const tab = state.tabs.find((t) => t.id === tabId);
+      if (!tab) return;
+      tab.focusedCardPath = cardPath;
+      tab.focusedItemPath = itemPath;
+      state.inspectedEntry = findEntryByPath(state, tab, itemPath);
+      applyFocusDom(boardPanesEl, tab);
+      renderStatusBar(statusBarEl, state);
+    },
+    onUpdateCardSize: (cardPath, config) => {
+      pushUndoSnapshot(state, "카드 크기 변경");
+      state.cardSizes.set(cardPath, config);
+      scheduleSave(state);
+      renderAll();
+    },
+    onColumnWidthChange: (width) => {
+      state.columnWidth = width;
+      scheduleSave(state);
+      renderToolbar();
+    },
+    onReorderFolderCard: (rootPath, fromCardPath, toCardPath) => {
+      reorderFolderCard(rootPath, fromCardPath, toCardPath);
+    },
+    onTogglePinItem: (parentPath, itemPath) => {
+      togglePinItem(parentPath, itemPath);
+    },
+    onReorderPinnedItem: (parentPath, fromItemPath, toItemPath) => {
+      reorderPinnedItem(parentPath, fromItemPath, toItemPath);
+    },
+  };
+}
+
 function renderAll(): void {
   renderTabBar(tabBarEl, state, {
     onSelectTab: (tabId) => {
@@ -464,61 +523,7 @@ function renderAll(): void {
     },
   });
 
-  renderBoardPanes(boardPanesEl, state, {
-    onFocusPane: (tabId) => {
-      if (state.activeTabId !== tabId) {
-        state.secondaryTabId = state.activeTabId;
-        state.activeTabId = tabId;
-        scheduleSave(state);
-        renderAll();
-      }
-    },
-    onEnterFolder: (tabId, folderPath, folderName, forceNewTab) => {
-      enterFolder(tabId, folderPath, folderName, forceNewTab);
-    },
-    onOpenFile: (entry: FsEntry) => {
-      void openItem(entry.path);
-    },
-    onToggleCardCollapse: (cardPath) => {
-      toggleCardCollapse(cardPath);
-    },
-    onToggleSubfolder: (folderPath) => {
-      void toggleSubfolder(folderPath);
-    },
-    onInspectEntry: (entry) => {
-      state.inspectedEntry = entry;
-      renderStatusBar(statusBarEl, state);
-    },
-    onFocusCardItem: (tabId, cardPath, itemPath) => {
-      const tab = state.tabs.find((t) => t.id === tabId);
-      if (!tab) return;
-      tab.focusedCardPath = cardPath;
-      tab.focusedItemPath = itemPath;
-      state.inspectedEntry = findEntryByPath(state, tab, itemPath);
-      applyFocusDom(boardPanesEl, tab);
-      renderStatusBar(statusBarEl, state);
-    },
-    onUpdateCardSize: (cardPath, config) => {
-      pushUndoSnapshot(state, "카드 크기 변경");
-      state.cardSizes.set(cardPath, config);
-      scheduleSave(state);
-      renderAll();
-    },
-    onColumnWidthChange: (width) => {
-      state.columnWidth = width;
-      scheduleSave(state);
-      renderToolbar();
-    },
-    onReorderFolderCard: (rootPath, fromCardPath, toCardPath) => {
-      reorderFolderCard(rootPath, fromCardPath, toCardPath);
-    },
-    onTogglePinItem: (parentPath, itemPath) => {
-      togglePinItem(parentPath, itemPath);
-    },
-    onReorderPinnedItem: (parentPath, fromItemPath, toItemPath) => {
-      reorderPinnedItem(parentPath, fromItemPath, toItemPath);
-    },
-  });
+  renderBoardPanes(boardPanesEl, state, createBoardCallbacks());
 
   renderStatusBar(statusBarEl, state);
 }
@@ -670,6 +675,27 @@ async function bootstrap(): Promise<void> {
       scheduleSave(state);
       renderAll();
     },
+    onScrollCardWindow: (tabId, cardPath, deltaRows) => {
+      const tab = state.tabs.find((t) => t.id === tabId);
+      const card = tab?.snapshot?.cards.find((c) => c.path === cardPath);
+      if (!tab || !card) return false;
+      const paneEl = boardPanesEl.querySelector<HTMLElement>(
+        `.wfb-pane[data-tab-id="${CSS.escape(tabId)}"]`,
+      );
+      const cardEl = paneEl?.querySelector<HTMLElement>(
+        `.wfb-card[data-card-path="${CSS.escape(cardPath)}"]`,
+      );
+      if (!paneEl || !cardEl) return false;
+      return scrollCardWindowInPlace(
+        cardEl,
+        card,
+        tab,
+        paneEl.clientHeight || window.innerHeight - 100,
+        deltaRows,
+        state,
+        createBoardCallbacks(),
+      );
+    },
     onMoveFolderCardByDelta: (rootPath, cardPath, delta) =>
       moveFolderCardByDelta(rootPath, cardPath, delta),
     onTogglePinFocusedItem: (parentPath, itemPath) => togglePinItem(parentPath, itemPath),
@@ -776,6 +802,17 @@ async function bootstrap(): Promise<void> {
       true,
     );
   }
+
+  // [ID 4.1] 창 높이·너비 변경 시 '대(1열 꽉참)' 줄 수 및 열 경계 리사이저 자동 재계산
+  let resizeTimer: number | null = null;
+  const ro = new ResizeObserver(() => {
+    if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(() => {
+      resizeTimer = null;
+      if (state.tabs.length > 0) renderAll();
+    }, 120);
+  });
+  ro.observe(boardPanesEl);
 
   // [ID 7.2] 기동 3초 뒤 유휴 시점에 14일 유예 고아 경로 자동 정리(GC) 실행
   window.setTimeout(() => {

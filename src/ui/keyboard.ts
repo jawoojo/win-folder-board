@@ -15,6 +15,7 @@ export interface KeyboardActions {
   onToggleCardCollapse: (cardPath: string) => void;
   onToggleSubfolder: (folderPath: string) => void;
   onToggleCardHeightLock: (cardPath: string) => void;
+  onScrollCardWindow: (tabId: string, cardPath: string, deltaRows: number) => boolean;
   onMoveFolderCardByDelta: (rootPath: string, cardPath: string, delta: number) => void;
   onTogglePinFocusedItem: (parentPath: string, itemPath: string) => void;
   onOpenHighlightPalette: (anchorEl: HTMLElement | null, targetPath: string) => void;
@@ -88,25 +89,38 @@ export function applyFocusDom(boardPanesEl: HTMLElement, tab: TabState): void {
   }
 }
 
-// [ID 5.3] 화면 좌표 기반 Flow 열 클러스터링 -> 좌/우 방향키 경계 정지(무순환) 계산용
-function groupCardsIntoVisualColumns(pane: HTMLElement): HTMLElement[][] {
-  const cards = Array.from(pane.querySelectorAll<HTMLElement>(".wfb-card"));
-  const columns: Array<{ left: number; cards: Array<{ top: number; el: HTMLElement }> }> = [];
+// [ID 5.3] 다단 분할(break-inside: auto) 대응 시각 열 클러스터링
+// -> 카드 전체 rect가 아니라 개별 포커스 항목(.wfb-card-header / .wfb-row)의 실제 x좌표로 열을 묶어
+// -> 한 카드가 2열에 걸쳐 잘려 있어도 좌/우 방향키가 자연스럽게 이동하고 양 끝 열에서 정확히 정지함
+interface VisualColumnItem {
+  el: HTMLElement;
+  target: FocusTarget;
+  centerY: number;
+}
 
-  for (const el of cards) {
+function groupFocusableElementsIntoColumns(pane: HTMLElement): VisualColumnItem[][] {
+  const nodes = Array.from(pane.querySelectorAll<HTMLElement>(".wfb-card-header, .wfb-row[data-item-path]"));
+  const columns: Array<{ left: number; items: VisualColumnItem[] }> = [];
+
+  for (const el of nodes) {
+    const cardPath = el.dataset.cardPath ?? el.closest<HTMLElement>(".wfb-card")?.dataset.cardPath ?? "";
+    if (!cardPath) continue;
+    const itemPath = el.classList.contains("wfb-row") ? (el.dataset.itemPath ?? null) : null;
     const rect = el.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) continue;
+
     let col = columns.find((c) => Math.abs(c.left - rect.left) < 40);
     if (!col) {
-      col = { left: rect.left, cards: [] };
+      col = { left: rect.left, items: [] };
       columns.push(col);
     }
-    col.cards.push({ top: rect.top, el });
+    col.items.push({ el, target: { cardPath, itemPath }, centerY: rect.top + rect.height / 2 });
   }
 
   columns.sort((a, b) => a.left - b.left);
   return columns.map((c) => {
-    c.cards.sort((a, b) => a.top - b.top);
-    return c.cards.map((item) => item.el);
+    c.items.sort((a, b) => a.centerY - b.centerY);
+    return c.items;
   });
 }
 
@@ -340,7 +354,7 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 5.2] ← / → 방향키: 시각적 열 이동 + 양 끝 열 경계 정지(무순환)
+    // [ID 5.2] ← / → 방향키: 시각적 열 이동 + 양 끝 열 경계 정지(무순환, 다단 분할 카드 지원)
     if (!mod && !e.altKey && !e.shiftKey && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
       e.preventDefault();
       if (ensureInitialFocus(pane, tab)) {
@@ -348,9 +362,13 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
         return;
       }
 
-      const columns = groupCardsIntoVisualColumns(pane);
+      const columns = groupFocusableElementsIntoColumns(pane);
       const colIdx = columns.findIndex((col) =>
-        col.some((c) => c.dataset.cardPath === tab.focusedCardPath),
+        col.some(
+          (item) =>
+            item.target.cardPath === tab.focusedCardPath &&
+            item.target.itemPath === tab.focusedItemPath,
+        ),
       );
       if (colIdx === -1) return;
 
@@ -358,21 +376,20 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       if (nextColIdx < 0 || nextColIdx >= columns.length) return;
 
       const curCenterY = getFocusedElementCenterY(pane);
-      let bestCard = columns[nextColIdx][0];
+      let best = columns[nextColIdx][0];
       let bestDist = Number.POSITIVE_INFINITY;
       for (const candidate of columns[nextColIdx]) {
-        const r = candidate.getBoundingClientRect();
-        const dist = Math.abs(r.top + r.height / 2 - curCenterY);
+        const dist = Math.abs(candidate.centerY - curCenterY);
         if (dist < bestDist) {
           bestDist = dist;
-          bestCard = candidate;
+          best = candidate;
         }
       }
-      setFocus(state, tab, focusCardFirstMeaningfulTarget(bestCard), actions);
+      setFocus(state, tab, best.target, actions);
       return;
     }
 
-    // [ID 5.2] ↑ / ↓, Ctrl+↑/↓, PgUp/PgDn, U/D -> 카드 내 항목 이동 및 경계 넘김
+    // [ID 5.2] ↑ / ↓, Ctrl+↑/↓, PgUp/PgDn, U/D -> 카드 내 항목 이동 + 가상 윈도우 자동 스크롤 + 인접 카드 넘김
     const isUp = e.code === "ArrowUp";
     const isDown = e.code === "ArrowDown";
     const isPageUp = e.code === "PageUp" || (!mod && !e.altKey && !e.shiftKey && e.code === "KeyU");
@@ -387,7 +404,10 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
 
       const curCardIdx = cards.findIndex((c) => c.dataset.cardPath === tab.focusedCardPath);
       if (curCardIdx === -1) return;
-      const curTargets = getCardTargets(cards[curCardIdx]);
+      const curCardEl = cards[curCardIdx];
+      const curCardPath = curCardEl.dataset.cardPath ?? "";
+      const isWindowed = curCardEl.dataset.windowed === "true";
+      const curTargets = getCardTargets(curCardEl);
       if (curTargets.length === 0) return;
 
       const curTargetIdx = Math.max(
@@ -396,21 +416,50 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       );
 
       if (mod && isUp) {
-        setFocus(state, tab, curTargets[0], actions);
+        if (isWindowed) actions.onScrollCardWindow(tab.id, curCardPath, -9999);
+        const refreshed = getCardTargets(curCardEl);
+        setFocus(state, tab, refreshed[0] ?? curTargets[0], actions);
         return;
       }
       if (mod && isDown) {
-        setFocus(state, tab, curTargets[curTargets.length - 1], actions);
+        if (isWindowed) actions.onScrollCardWindow(tab.id, curCardPath, 9999);
+        const refreshed = getCardTargets(curCardEl);
+        setFocus(state, tab, refreshed[refreshed.length - 1] ?? curTargets[curTargets.length - 1], actions);
         return;
       }
       if (isPageUp || isPageDown) {
         const delta = isPageDown ? 15 : -15;
+        if (isWindowed && actions.onScrollCardWindow(tab.id, curCardPath, delta)) {
+          const refreshed = getCardTargets(curCardEl);
+          const pick = isPageDown ? refreshed[refreshed.length - 1] : refreshed[Math.min(1, refreshed.length - 1)];
+          if (pick) setFocus(state, tab, pick, actions);
+          return;
+        }
         const clamped = Math.max(0, Math.min(curTargets.length - 1, curTargetIdx + delta));
         setFocus(state, tab, curTargets[clamped], actions);
         return;
       }
 
       const step = isDown ? 1 : -1;
+      const hasHeader = curTargets[0]?.itemPath === null;
+      const firstRowIdx = hasHeader ? 1 : 0;
+
+      // [ID 4.1.3] 가상 윈도우 카드 상/하단 경계에서 숨겨진 행이 남아 있으면 자동 스크롤
+      if (isWindowed && step > 0 && curTargetIdx === curTargets.length - 1) {
+        if (actions.onScrollCardWindow(tab.id, curCardPath, 1)) {
+          const refreshed = getCardTargets(curCardEl);
+          setFocus(state, tab, refreshed[refreshed.length - 1], actions);
+          return;
+        }
+      }
+      if (isWindowed && step < 0 && curTargetIdx === firstRowIdx) {
+        if (actions.onScrollCardWindow(tab.id, curCardPath, -1)) {
+          const refreshed = getCardTargets(curCardEl);
+          setFocus(state, tab, refreshed[firstRowIdx] ?? refreshed[0], actions);
+          return;
+        }
+      }
+
       const nextIdx = curTargetIdx + step;
       if (nextIdx >= 0 && nextIdx < curTargets.length) {
         setFocus(state, tab, curTargets[nextIdx], actions);

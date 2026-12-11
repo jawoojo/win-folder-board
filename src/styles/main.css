@@ -336,7 +336,7 @@ body.is-row-resizing {
   white-space: nowrap;
 }
 
-/* [ID 4.1] Flow 다단 캔버스 (단일 & 2분할) */
+/* [ID 4.1] Flow 다단 캔버스 (순수 좌우 가로 스크롤 · 화면 높이 100% 채움 후 우측 다단 확장) */
 .wfb-panes {
   display: flex;
   flex: 1;
@@ -346,29 +346,88 @@ body.is-row-resizing {
 }
 
 .wfb-pane {
+  position: relative;
   flex: 1;
   min-width: 0;
   height: 100%;
-  overflow: auto;
-  padding: 16px 20px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 12px 16px 8px;
+  display: flex;
+  flex-direction: column;
 }
 
 .wfb-panes.is-split .wfb-pane + .wfb-pane {
   border-left: 1px solid var(--border-subtle);
 }
 
+/* [ID 4.1] width와 column-width를 동일 CSS 변수로 묶어 100% 높이 채움 후 오른쪽으로 무한 열 확장 */
 .wfb-flow {
+  display: block;
+  align-self: flex-start;
+  width: var(--flow-col-width, 260px);
+  height: 100%;
+  min-height: 0;
   column-width: var(--flow-col-width, 260px);
-  column-gap: 22px;
+  column-gap: 14px;
   column-fill: auto;
 }
 
-/* [ID 4.1] 평소 테두리 없는 미니멀 카드 + 포커스 시 은은한 강조 테두리 및 좌측 가이드선 자동 숨김 */
+.wfb-flow.is-empty {
+  width: 100%;
+  column-width: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* [ID 4.1.1] 열 사이 투명 리사이즈 오버레이 (카드 다단 분할과 독립적으로 열 경계선마다 배치) */
+.wfb-col-resizers {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 0;
+  pointer-events: none;
+  z-index: 8;
+}
+
+.wfb-col-resizer {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  width: 14px;
+  pointer-events: auto;
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wfb-col-resizer::after {
+  content: "";
+  width: 2px;
+  height: 100%;
+  border-radius: 99px;
+  background: transparent;
+}
+
+.wfb-col-resizer:hover::after {
+  background: rgba(37, 99, 235, 0.34);
+}
+
+/* [ID 4.1] 평소 테두리 없는 미니멀 카드 + 다단 경계 연속 이어짐(break-inside: auto + slice) */
+/* -> 열 바닥에 걸친 카드가 통째로 밀리지 않고 다음 열 상단으로 자연스럽게 이어지며 앞 바닥·뒷 천장 선을 열어 연속감 유지 */
 .wfb-card {
-  position: relative;
-  break-inside: avoid;
-  margin-bottom: 14px;
-  padding: 6px 6px 2px;
+  display: block;
+  height: auto;
+  margin-bottom: 10px;
+  padding: 4px 5px 4px;
+  overflow: visible;
+  break-inside: auto;
+  -webkit-column-break-inside: auto;
+  -webkit-box-decoration-break: slice;
+  box-decoration-break: slice;
   border-radius: var(--radius-md);
   border: 1px solid transparent;
 }
@@ -405,6 +464,8 @@ body.is-row-resizing {
   padding: 4px 6px;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  break-inside: avoid;
+  break-after: avoid;
 }
 
 .wfb-card-header:hover {
@@ -467,14 +528,14 @@ body.is-row-resizing {
   color: var(--accent);
 }
 
-/* [ID 1.3] 스크롤 카드 본문 페인트 격리(contain) -> 저사양 PC 스크롤 반응성 확보 */
+/* [ID 4.1] Flow 카드 본문 -> overflow: visible 유지로 다단 분할(break-inside: auto) 보존 (스크롤은 가상 윈도우로 처리) */
 .wfb-card-body {
-  margin-top: 3px;
+  margin-top: 2px;
   margin-left: 10px;
   padding-left: 6px;
   padding-right: 2px;
   border-left: 1px solid var(--border-guide);
-  contain: layout style;
+  overflow: visible;
 }
 
 .wfb-card.is-focused .wfb-card-body,
@@ -489,6 +550,24 @@ body.is-row-resizing {
   padding-left: 2px;
 }
 
+/* [ID 4.1.2] 높이 강제 고정용 투명 26px 스페이서 -> overflow 없이도 다단 연속 흐름과 고정 높이를 동시 충족 */
+.wfb-spacer-row {
+  height: 26px;
+  pointer-events: none;
+  break-inside: avoid;
+}
+
+/* [ID 4.1.3] 가상 윈도우 카드 스크롤 위치 인디케이터 (상/하 숨김 항목 수 표시) */
+.wfb-card-window-badge {
+  font-size: 10.5px;
+  color: var(--accent);
+  background: var(--bg-active);
+  padding: 0 5px;
+  border-radius: 99px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* [ID 4.1.2] 카드 하단 투명 호버 존 -> 평소 완전 숨김, 호버·드래그 시 프리셋/고정/↕ 핸들 노출 */
 .wfb-card-footer {
   display: flex;
@@ -496,10 +575,12 @@ body.is-row-resizing {
   justify-content: space-between;
   gap: 4px;
   height: 22px;
-  margin-top: 3px;
+  margin-top: 2px;
   padding: 0 2px;
   opacity: 0;
   pointer-events: none;
+  break-inside: avoid;
+  break-before: avoid;
 }
 
 .wfb-card:hover .wfb-card-footer,
@@ -544,22 +625,7 @@ body.is-row-resizing {
   cursor: ns-resize;
 }
 
-/* [ID 4.1.1] 열 사이 우측 투명 리사이즈 스트립 */
-.wfb-col-resizer {
-  position: absolute;
-  top: 4px;
-  right: -13px;
-  bottom: 4px;
-  width: 10px;
-  cursor: col-resize;
-  border-radius: 4px;
-}
-
-.wfb-col-resizer:hover {
-  background: rgba(37, 99, 235, 0.16);
-}
-
-/* [ID 1.3] 파일 행 0ms 즉각 호버 반응 (transition 의도적 배제) */
+/* [ID 1.3] 파일 행 0ms 즉각 호버 반응 (transition 의도적 배제 + 행 중간 쪼개짐 방지) */
 .wfb-row {
   display: flex;
   align-items: center;
@@ -568,6 +634,7 @@ body.is-row-resizing {
   padding-right: 6px;
   border-radius: var(--radius-sm);
   cursor: default;
+  break-inside: avoid;
 }
 
 .wfb-row:hover {
