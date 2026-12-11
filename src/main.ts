@@ -30,7 +30,9 @@ import type { CardSizePreset, FolderOneShotSort, FsEntry, HighlightColor } from 
 import type { FlowBoardCallbacks } from "./ui/flow-board";
 import { renderBoardPanes, scrollCardWindowInPlace } from "./ui/flow-board";
 import { createHighlightPalette } from "./ui/highlight-palette";
+import { createIcon } from "./ui/icons";
 import { applyFocusDom, bindKeyboardNavigation } from "./ui/keyboard";
+import { togglePopoverMenu } from "./ui/popover";
 import { renderSidebar } from "./ui/sidebar";
 import { renderStatusBar } from "./ui/status-bar";
 import { renderTabBar } from "./ui/tab-bar";
@@ -247,140 +249,166 @@ function renderToolbar(): void {
   toolbarEl.textContent = "";
   const active = getActiveTab(state);
 
+  // [ID 4.4] 좌측 영역: 사이드바 토글 · 상위 폴더 · 굵은 루트 제목 (reference-ui.jpg 스타일)
+  const left = document.createElement("div");
+  left.className = "wfb-toolbar-left";
+
   const sidebarBtn = document.createElement("button");
   sidebarBtn.type = "button";
-  sidebarBtn.className = `wfb-icon-btn${state.sidebarOpen ? " is-active" : ""}`;
-  sidebarBtn.textContent = "☰";
+  sidebarBtn.className = `wfb-tool-btn${state.sidebarOpen ? " is-active" : ""}`;
   sidebarBtn.title = "좌측 베이스캠프 토글 (Ctrl+\\)";
+  sidebarBtn.appendChild(createIcon("panel-left", 15));
   sidebarBtn.addEventListener("click", () => {
     state.sidebarOpen = !state.sidebarOpen;
     scheduleSave(state);
     renderAll();
   });
-  toolbarEl.appendChild(sidebarBtn);
+  left.appendChild(sidebarBtn);
 
   const upBtn = document.createElement("button");
   upBtn.type = "button";
-  upBtn.className = "wfb-icon-btn";
-  upBtn.textContent = "↑ 상위";
+  upBtn.className = "wfb-tool-btn";
   upBtn.title = "상위 폴더로 이동 (Backspace)";
   upBtn.disabled = !active?.snapshot?.parentPath;
+  upBtn.appendChild(createIcon("arrow-left", 15));
   upBtn.addEventListener("click", () => {
     const parent = active?.snapshot?.parentPath;
     if (active && parent) {
       void navigateTab(active.id, parent);
     }
   });
-  toolbarEl.appendChild(upBtn);
+  left.appendChild(upBtn);
 
-  const breadcrumb = document.createElement("div");
-  breadcrumb.className = "wfb-breadcrumb";
-  breadcrumb.textContent = active?.rootPath ?? "";
-  breadcrumb.title = active?.rootPath ?? "";
-  toolbarEl.appendChild(breadcrumb);
+  const crumb = document.createElement("div");
+  crumb.className = "wfb-root-crumb";
+  crumb.title = active?.rootPath ?? "";
+  const crumbTitle = document.createElement("span");
+  crumbTitle.textContent = active?.title ?? "";
+  crumb.appendChild(crumbTitle);
 
-  // [ID 6.1] 1회성 폴더 정렬 드롭다운
-  const folderSortSelect = document.createElement("select");
-  folderSortSelect.className = "wfb-toolbar-select";
-  folderSortSelect.title = "1회성 폴더 정렬 (정렬 후 자유 드래그 가능)";
-  const sortOptions: Array<[string, string]> = [
-    ["", "폴더 정렬..."],
-    ["name-asc", "이름순 (A→Z)"],
-    ["name-desc", "이름 역순 (Z→A)"],
-    ["count-desc", "항목 많은 순"],
-    ["modified-desc", "최근 수정 순"],
-  ];
-  for (const [val, label] of sortOptions) {
-    const opt = document.createElement("option");
-    opt.value = val;
-    opt.textContent = label;
-    folderSortSelect.appendChild(opt);
+  if (active?.rootPath) {
+    const sub = document.createElement("span");
+    sub.className = "wfb-root-subpath";
+    sub.textContent = active.rootPath;
+    crumb.appendChild(sub);
   }
-  folderSortSelect.addEventListener("change", () => {
-    if (folderSortSelect.value) {
-      applyOneShotFolderSort(folderSortSelect.value as FolderOneShotSort);
-      folderSortSelect.value = "";
-    }
-    folderSortSelect.blur();
-  });
-  toolbarEl.appendChild(folderSortSelect);
+  left.appendChild(crumb);
 
-  // [ID 6.1] 파일 기본 정렬 1클릭 토글 (최근 수정순 <-> 이름순)
+  // [ID 4.4] 우측 영역: 캡슐형 Search 창 + 1px 선형 SVG 아이콘 툴바 + 커스텀 팝오버 (기본 <select> 배제)
+  const right = document.createElement("div");
+  right.className = "wfb-toolbar-right";
+
+  const searchBox = document.createElement("label");
+  searchBox.className = "wfb-search-box";
+  searchBox.appendChild(createIcon("search", 13));
+  const searchInput = document.createElement("input");
+  searchInput.type = "text";
+  searchInput.className = "wfb-search-input";
+  searchInput.placeholder = "Search...";
+  searchInput.title = "보드 내 검색 (Step C에서 Rust 초성 검색 연결 예정)";
+  searchBox.appendChild(searchInput);
+  right.appendChild(searchBox);
+
   const fileSortBtn = document.createElement("button");
   fileSortBtn.type = "button";
-  fileSortBtn.className = "wfb-icon-btn";
-  fileSortBtn.textContent = state.fileSortMode === "modified" ? "파일: 최신순" : "파일: 이름순";
-  fileSortBtn.title = "카드 내 파일 정렬 전환 (최근 수정순 / 이름순)";
+  fileSortBtn.className = "wfb-tool-btn";
+  fileSortBtn.title =
+    state.fileSortMode === "modified"
+      ? "파일 정렬: 최근 수정순 (클릭하여 이름순 전환)"
+      : "파일 정렬: 이름순 (클릭하여 최근 수정순 전환)";
+  fileSortBtn.appendChild(
+    createIcon(state.fileSortMode === "modified" ? "clock" : "arrow-down-az", 15),
+  );
   fileSortBtn.addEventListener("click", () => {
     state.fileSortMode = state.fileSortMode === "modified" ? "name" : "modified";
     scheduleSave(state);
+    showToast(state.fileSortMode === "modified" ? "파일 정렬: 최근 수정순" : "파일 정렬: 이름순");
     renderAll();
   });
-  toolbarEl.appendChild(fileSortBtn);
+  right.appendChild(fileSortBtn);
 
-  // [ID 4.1.2] 전 카드 크기 일괄 적용 & 높이 고정 일괄 전환 셀렉트
-  const bulkSelect = document.createElement("select");
-  bulkSelect.className = "wfb-toolbar-select";
-  bulkSelect.title = "현재 보드 모든 카드에 크기 또는 높이 고정 일괄 적용";
-  const options: Array<[string, string]> = [
-    ["", "카드 크기..."],
-    ["s", "전체 소 (4줄)"],
-    ["m", "전체 중 (15줄)"],
-    ["l", "전체 대 (1열 꽉참)"],
-    ["inf", "전체 ∞ (자동 확장)"],
-    ["lock-all", "🔒 전체 높이 고정"],
-    ["unlock-all", "🔓 전체 고정 해제"],
-    ["reset", "↺ 기본값 초기화"],
-  ];
-  for (const [val, label] of options) {
-    const opt = document.createElement("option");
-    opt.value = val;
-    opt.textContent = label;
-    bulkSelect.appendChild(opt);
+  const folderSortBtn = document.createElement("button");
+  folderSortBtn.type = "button";
+  folderSortBtn.className = "wfb-tool-btn";
+  folderSortBtn.title = "폴더 1회 정렬 (정렬 후 자유 드래그 가능)";
+  folderSortBtn.appendChild(createIcon("arrow-up-down", 15));
+  folderSortBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePopoverMenu(folderSortBtn, [
+      { id: "name-asc", label: "폴더 이름순 (A→Z)", onSelect: () => applyOneShotFolderSort("name-asc") },
+      { id: "name-desc", label: "폴더 이름 역순 (Z→A)", onSelect: () => applyOneShotFolderSort("name-desc") },
+      { id: "count-desc", label: "항목 많은 순", onSelect: () => applyOneShotFolderSort("count-desc") },
+      { id: "modified-desc", label: "최근 수정 순", onSelect: () => applyOneShotFolderSort("modified-desc") },
+    ]);
+  });
+  right.appendChild(folderSortBtn);
+
+  const sep1 = document.createElement("div");
+  sep1.className = "wfb-tool-sep";
+  right.appendChild(sep1);
+
+  const bulkSizeBtn = document.createElement("button");
+  bulkSizeBtn.type = "button";
+  bulkSizeBtn.className = "wfb-tool-btn";
+  bulkSizeBtn.title = "카드 크기 일괄 적용 & 높이 강제 고정";
+  bulkSizeBtn.appendChild(createIcon("layout-grid", 15));
+  bulkSizeBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePopoverMenu(bulkSizeBtn, [
+      { id: "s", label: "전체 소 (4줄)", onSelect: () => applyBulkCardSize("s") },
+      { id: "m", label: "전체 중 (기본 15줄)", onSelect: () => applyBulkCardSize("m") },
+      { id: "l", label: "전체 대 (1열 꽉참)", onSelect: () => applyBulkCardSize("l") },
+      { id: "inf", label: "전체 ∞ (자동 확장)", onSelect: () => applyBulkCardSize("inf") },
+      { id: "sep1", label: "", separator: true, onSelect: () => {} },
+      { id: "lock-all", label: "전체 높이 강제 고정", icon: "lock", onSelect: () => applyBulkCardSize("lock-all") },
+      { id: "unlock-all", label: "전체 높이 고정 해제", icon: "unlock", onSelect: () => applyBulkCardSize("unlock-all") },
+      { id: "sep2", label: "", separator: true, onSelect: () => {} },
+      { id: "reset", label: "기본 크기로 초기화", icon: "refresh-cw", onSelect: () => applyBulkCardSize("reset") },
+    ]);
+  });
+  right.appendChild(bulkSizeBtn);
+
+  if (state.columnWidth !== DEFAULT_COLUMN_WIDTH) {
+    const colWidthBtn = document.createElement("button");
+    colWidthBtn.type = "button";
+    colWidthBtn.className = "wfb-tool-btn is-active";
+    colWidthBtn.title = "열 너비 260px로 초기화";
+    colWidthBtn.appendChild(createIcon("move-horizontal", 13));
+    const wText = document.createElement("span");
+    wText.textContent = `${state.columnWidth}`;
+    colWidthBtn.appendChild(wText);
+    colWidthBtn.addEventListener("click", () => {
+      state.columnWidth = DEFAULT_COLUMN_WIDTH;
+      scheduleSave(state);
+      renderAll();
+    });
+    right.appendChild(colWidthBtn);
   }
-  bulkSelect.addEventListener("change", () => {
-    if (bulkSelect.value) {
-      applyBulkCardSize(bulkSelect.value);
-      bulkSelect.value = "";
-    }
-    bulkSelect.blur();
-  });
-  toolbarEl.appendChild(bulkSelect);
-
-  // [ID 4.1.1] 현재 열 너비 표시 + 클릭 시 기본(260px) 복원
-  const colWidthBtn = document.createElement("button");
-  colWidthBtn.type = "button";
-  colWidthBtn.className = `wfb-icon-btn${state.columnWidth !== DEFAULT_COLUMN_WIDTH ? " is-active" : ""}`;
-  colWidthBtn.textContent = `↔ ${state.columnWidth}px`;
-  colWidthBtn.title = "열 너비 (카드 우측 여백 드래그로 조절 · 클릭 시 260px 초기화)";
-  colWidthBtn.addEventListener("click", () => {
-    state.columnWidth = DEFAULT_COLUMN_WIDTH;
-    scheduleSave(state);
-    renderAll();
-  });
-  toolbarEl.appendChild(colWidthBtn);
 
   const dateBtn = document.createElement("button");
   dateBtn.type = "button";
-  dateBtn.className = `wfb-icon-btn${state.showCompactDate ? " is-active" : ""}`;
-  dateBtn.textContent = "날짜";
+  dateBtn.className = `wfb-tool-btn${state.showCompactDate ? " is-active" : ""}`;
   dateBtn.title = "카드 우측 5글자 압축 날짜 표시 토글 (M)";
+  dateBtn.appendChild(createIcon("calendar", 15));
   dateBtn.addEventListener("click", () => {
     state.showCompactDate = !state.showCompactDate;
     scheduleSave(state);
     renderAll();
   });
-  toolbarEl.appendChild(dateBtn);
+  right.appendChild(dateBtn);
 
   const refreshBtn = document.createElement("button");
   refreshBtn.type = "button";
-  refreshBtn.className = "wfb-icon-btn";
-  refreshBtn.textContent = "↻";
+  refreshBtn.className = "wfb-tool-btn";
   refreshBtn.title = "새로고침 (F5)";
+  refreshBtn.appendChild(createIcon("refresh-cw", 14));
   refreshBtn.addEventListener("click", () => {
     if (active) void refreshTabQuietly(active.id);
   });
-  toolbarEl.appendChild(refreshBtn);
+  right.appendChild(refreshBtn);
+
+  toolbarEl.appendChild(left);
+  toolbarEl.appendChild(right);
 }
 
 function createBoardCallbacks(): FlowBoardCallbacks {

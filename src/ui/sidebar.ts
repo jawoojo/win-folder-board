@@ -1,6 +1,8 @@
 import type { AppState } from "../state/store";
 import { getActiveTab } from "../state/store";
 import type { QuickPlace } from "../types";
+import type { IconName } from "./icons";
+import { createIcon } from "./icons";
 
 export interface SidebarCallbacks {
   onNavigate: (path: string, label: string, openInNewTab: boolean) => void;
@@ -9,8 +11,7 @@ export interface SidebarCallbacks {
   onOpenRecycleBin: () => void;
 }
 
-// [ID 4.2] 좌측 접이식 베이스캠프 사이드바 (즐겨찾기 · 내 PC · 휴지통)
-// -> '내 PC'는 드라이브 루트만 표시하고 지연 로딩하여 성능 저하 0 보장
+// [ID 4.2] 좌측 접이식 베이스캠프 사이드바 (1px Lucide SVG · 즐겨찾기 · 내 PC · 휴지통)
 export function renderSidebar(container: HTMLElement, state: AppState, cb: SidebarCallbacks): void {
   container.classList.toggle("is-collapsed", !state.sidebarOpen);
   container.textContent = "";
@@ -21,7 +22,6 @@ export function renderSidebar(container: HTMLElement, state: AppState, cb: Sideb
 
   const activePath = getActiveTab(state)?.rootPath ?? "";
 
-  // ⭐ 즐겨찾기 섹션 (+ 현재 폴더 추가 & 개별 제거 지원)
   const favSection = document.createElement("div");
   favSection.className = "wfb-sidebar-section";
 
@@ -35,18 +35,17 @@ export function renderSidebar(container: HTMLElement, state: AppState, cb: Sideb
   const addFavBtn = document.createElement("button");
   addFavBtn.type = "button";
   addFavBtn.className = "wfb-sidebar-add-btn";
-  addFavBtn.textContent = "+";
   addFavBtn.title = "현재 열려 있는 폴더를 즐겨찾기에 추가";
+  addFavBtn.appendChild(createIcon("plus", 13));
   addFavBtn.addEventListener("click", cb.onAddCurrentToFavorites);
   favHeading.appendChild(addFavBtn);
   favSection.appendChild(favHeading);
 
   for (const item of state.favorites) {
-    favSection.appendChild(createPlaceRow(item, "⭐", activePath, cb, true));
+    favSection.appendChild(createPlaceRow(item, "star", activePath, cb, true));
   }
   container.appendChild(favSection);
 
-  // 💻 내 PC 섹션
   const driveSection = document.createElement("div");
   driveSection.className = "wfb-sidebar-section";
 
@@ -56,18 +55,21 @@ export function renderSidebar(container: HTMLElement, state: AppState, cb: Sideb
   driveSection.appendChild(driveHeading);
 
   for (const item of state.basecamp.drives) {
-    driveSection.appendChild(createPlaceRow(item, "💻", activePath, cb, false));
+    driveSection.appendChild(createPlaceRow(item, "hard-drive", activePath, cb, false));
   }
   container.appendChild(driveSection);
 
-  // [ID 3.8] 휴지통 바로가기 섹션 (향후 드래그 드롭 삭제 타깃 연동 예정)
   const systemSection = document.createElement("div");
   systemSection.className = "wfb-sidebar-section";
 
   const trashBtn = document.createElement("button");
   trashBtn.type = "button";
   trashBtn.className = "wfb-sidebar-item";
-  trashBtn.innerHTML = `<span class="wfb-sidebar-icon">🗑️</span><span class="wfb-sidebar-label">휴지통</span>`;
+  trashBtn.appendChild(createIcon("trash-2", 14));
+  const trashLabel = document.createElement("span");
+  trashLabel.className = "wfb-sidebar-label";
+  trashLabel.textContent = "휴지통";
+  trashBtn.appendChild(trashLabel);
   trashBtn.addEventListener("click", cb.onOpenRecycleBin);
   systemSection.appendChild(trashBtn);
 
@@ -76,7 +78,7 @@ export function renderSidebar(container: HTMLElement, state: AppState, cb: Sideb
 
 function createPlaceRow(
   item: QuickPlace,
-  icon: string,
+  iconName: IconName,
   activePath: string,
   cb: SidebarCallbacks,
   removable: boolean,
@@ -85,10 +87,7 @@ function createPlaceRow(
   row.className = `wfb-sidebar-item${activePath === item.path ? " is-active" : ""}`;
   row.title = `${item.path} (Ctrl+클릭 또는 휠 클릭: 새 탭)`;
 
-  const ico = document.createElement("span");
-  ico.className = "wfb-sidebar-icon";
-  ico.textContent = icon;
-  row.appendChild(ico);
+  row.appendChild(createIcon(iconName, 14));
 
   const text = document.createElement("span");
   text.className = "wfb-sidebar-label";
@@ -109,8 +108,8 @@ function createPlaceRow(
     const rmBtn = document.createElement("button");
     rmBtn.type = "button";
     rmBtn.className = "wfb-sidebar-remove-btn";
-    rmBtn.textContent = "×";
     rmBtn.title = "즐겨찾기에서 제거";
+    rmBtn.appendChild(createIcon("x", 12));
     rmBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       cb.onRemoveFavorite(item.path);

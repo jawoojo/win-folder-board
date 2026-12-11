@@ -13,7 +13,7 @@ import type {
 export const DEFAULT_COLUMN_WIDTH = 260;
 export const MIN_COLUMN_WIDTH = 180;
 export const MAX_COLUMN_WIDTH = 520;
-export const ROW_HEIGHT_PX = 26;
+export const ROW_HEIGHT_PX = 25;
 
 // [ID 6.2] 7색 파스텔 형광펜 팔레트 정의 (단축키 1~7 매핑)
 export const HIGHLIGHT_PALETTE: Array<{

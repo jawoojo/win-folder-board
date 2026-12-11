@@ -1,26 +1,41 @@
-/* [ID 4.0] Win Folder Board — 옵시디언급 미니멀 디자인 토큰 & Flow 보드 스타일 */
+/* [ID 4.0] Win Folder Board — Obsidian Folder Board(reference-ui.jpg) 디자인 토큰 & Flow 스타일 */
 :root {
-  --bg-canvas: #fafafa;
-  --bg-surface: #ffffff;
-  --bg-tabbar: #f1f2f5;
-  --bg-sidebar: #f6f7f9;
-  --bg-hover: rgba(15, 23, 42, 0.055);
-  --bg-active: rgba(59, 130, 246, 0.11);
-  --bg-card-focus: rgba(59, 130, 246, 0.045);
+  --bg-primary: #ffffff;
+  --bg-secondary: #f6f7f9;
+  --bg-tabbar: #f2f3f5;
+  --bg-sidebar: #f7f8fa;
+  --bg-card-subtle: #f8f9fb;
+  --bg-hover: rgba(24, 24, 27, 0.055);
+  --bg-active: rgba(24, 24, 27, 0.08);
+  --bg-focused-row: rgba(24, 24, 27, 0.075);
 
-  --border-subtle: rgba(15, 23, 42, 0.08);
-  --border-guide: rgba(15, 23, 42, 0.11);
-  --border-focus: rgba(59, 130, 246, 0.42);
-  --border-locked: rgba(15, 23, 42, 0.12);
+  --border-subtle: rgba(24, 24, 27, 0.08);
+  --border-faint: rgba(24, 24, 27, 0.06);
+  --border-guide: rgba(24, 24, 27, 0.09);
+  --border-focus-card: rgba(24, 24, 27, 0.24);
+  --border-focus-row: rgba(24, 24, 27, 0.34);
+  --border-locked: rgba(24, 24, 27, 0.14);
 
-  --text-primary: #18181b;
-  --text-secondary: #52525b;
-  --text-muted: #8a8f98;
-  --accent: #2563eb;
+  --text-normal: #1f2328;
+  --text-row: #31363c;
+  --text-muted: #656d76;
+  --text-faint: #9aa1a9;
+  --icon-muted: #7b838d;
+  --folder-accent: #4b7bb8;
+  --interactive-accent: #4b7bb8;
+
+  /* [ID 6.2] 원본 플러그인(obsidian-plugin-styles.css) 7색 저채도 파스텔 형광펜 */
+  --hl-gray: rgba(24, 24, 27, 0.11);
+  --hl-yellow: rgba(234, 179, 8, 0.24);
+  --hl-green: rgba(34, 197, 94, 0.20);
+  --hl-blue: rgba(59, 130, 246, 0.20);
+  --hl-purple: rgba(168, 85, 247, 0.20);
+  --hl-pink: rgba(236, 72, 153, 0.20);
+  --hl-orange: rgba(249, 115, 22, 0.22);
 
   --font-sans: "Pretendard Variable", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
-  --radius-sm: 5px;
-  --radius-md: 8px;
+  --radius-s: 5px;
+  --radius-m: 8px;
   --flow-col-width: 260px;
 }
 
@@ -36,8 +51,8 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--bg-canvas);
-  color: var(--text-primary);
+  background: var(--bg-primary);
+  color: var(--text-normal);
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 1.4;
@@ -52,20 +67,29 @@ body.is-row-resizing {
   cursor: ns-resize !important;
 }
 
+.wfb-svg-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
 .wfb-shell {
   display: flex;
   flex-direction: column;
   width: 100vw;
   height: 100vh;
+  background: var(--bg-primary);
 }
 
-/* [ID 4.3] 상단 브라우저형 탭 바 */
+/* [ID 4.3] 상단 브라우저형 탭 바 (reference-ui.jpg 상단 탭 톤) */
 .wfb-tabbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   height: 36px;
-  padding: 4px 8px 0;
+  padding: 4px 10px 0;
   background: var(--bg-tabbar);
   border-bottom: 1px solid var(--border-subtle);
   gap: 8px;
@@ -74,7 +98,7 @@ body.is-row-resizing {
 .wfb-tab-list {
   display: flex;
   align-items: flex-end;
-  gap: 3px;
+  gap: 2px;
   overflow-x: auto;
   flex: 1;
   min-width: 0;
@@ -84,13 +108,13 @@ body.is-row-resizing {
 .wfb-tab {
   display: flex;
   align-items: center;
-  gap: 5px;
-  height: 30px;
-  max-width: 190px;
-  min-width: 84px;
-  padding: 0 8px;
-  border-radius: 7px 7px 0 0;
-  color: var(--text-secondary);
+  gap: 6px;
+  height: 31px;
+  max-width: 196px;
+  min-width: 96px;
+  padding: 0 10px;
+  border-radius: 8px 8px 0 0;
+  color: var(--text-muted);
   cursor: pointer;
   border: 1px solid transparent;
   border-bottom: none;
@@ -98,18 +122,25 @@ body.is-row-resizing {
 
 .wfb-tab:hover {
   background: rgba(255, 255, 255, 0.55);
+  color: var(--text-normal);
 }
 
 .wfb-tab.is-active {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-weight: 600;
+  background: var(--bg-primary);
+  color: var(--text-normal);
+  font-weight: 500;
   border-color: var(--border-subtle);
+  margin-bottom: -1px;
+  padding-bottom: 1px;
 }
 
 .wfb-tab.is-secondary {
   background: rgba(255, 255, 255, 0.72);
-  border-color: var(--border-focus);
+  border-color: var(--border-focus-card);
+}
+
+.wfb-tab-icon {
+  color: var(--icon-muted);
 }
 
 .wfb-tab-title {
@@ -123,18 +154,19 @@ body.is-row-resizing {
 .wfb-tab-pin,
 .wfb-tab-close,
 .wfb-tab-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
   cursor: pointer;
-  color: var(--text-muted);
-  padding: 0 3px;
+  color: var(--text-faint);
+  padding: 2px;
   border-radius: 4px;
-  font-size: 11px;
-  line-height: 1;
 }
 
 .wfb-tab-pin {
-  opacity: 0.25;
+  opacity: 0;
 }
 
 .wfb-tab:hover .wfb-tab-pin,
@@ -142,97 +174,203 @@ body.is-row-resizing {
   opacity: 1;
 }
 
+.wfb-tab-pin.is-pinned {
+  color: var(--folder-accent);
+}
+
 .wfb-tab-close:hover,
-.wfb-tab-add:hover {
+.wfb-tab-add:hover,
+.wfb-tab-pin:hover {
   background: var(--bg-hover);
-  color: var(--text-primary);
+  color: var(--text-normal);
 }
 
 .wfb-tab-add {
-  height: 26px;
   width: 26px;
-  font-size: 15px;
-  margin-bottom: 2px;
+  height: 26px;
+  margin-bottom: 3px;
+  margin-left: 2px;
 }
 
 .wfb-tab-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   padding-bottom: 3px;
 }
 
-/* [ID 4.4] 미니멀 상단 툴바 */
+/* [ID 4.4] 미니멀 상단 툴바 (아이콘 버튼 + 캡슐형 Search 입력창 — 기본 <select> 전면 제거) */
 .wfb-toolbar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 38px;
-  padding: 0 10px;
-  background: var(--bg-surface);
-  border-bottom: 1px solid var(--border-subtle);
+  justify-content: space-between;
+  gap: 10px;
+  height: 42px;
+  padding: 0 12px;
+  background: var(--bg-primary);
+  border-bottom: 1px solid var(--border-faint);
 }
 
-.wfb-icon-btn {
-  display: inline-flex;
+.wfb-toolbar-left,
+.wfb-toolbar-right {
+  display: flex;
   align-items: center;
   gap: 4px;
-  height: 26px;
-  padding: 0 8px;
+  min-width: 0;
+}
+
+.wfb-toolbar-left {
+  flex: 1;
+}
+
+.wfb-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 6px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-s);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-size: 12px;
+  font-family: inherit;
   cursor: pointer;
   white-space: nowrap;
 }
 
-.wfb-icon-btn:hover:not(:disabled) {
+.wfb-tool-btn:hover:not(:disabled) {
   background: var(--bg-hover);
-  color: var(--text-primary);
+  color: var(--text-normal);
 }
 
-.wfb-icon-btn:disabled {
-  opacity: 0.35;
+.wfb-tool-btn:disabled {
+  opacity: 0.3;
   cursor: default;
 }
 
-.wfb-icon-btn.is-active {
+.wfb-tool-btn.is-active {
   background: var(--bg-active);
-  color: var(--accent);
-  border-color: rgba(37, 99, 235, 0.22);
+  color: var(--text-normal);
 }
 
-.wfb-toolbar-select {
-  height: 26px;
-  padding: 0 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  font-family: inherit;
-  cursor: pointer;
+.wfb-tool-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--border-subtle);
+  flex-shrink: 0;
 }
 
-.wfb-toolbar-select:hover {
-  border-color: var(--border-focus);
-  color: var(--text-primary);
-}
-
-.wfb-breadcrumb {
-  flex: 1;
+.wfb-root-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
+  padding: 3px 6px;
+  border-radius: var(--radius-s);
+  color: var(--text-normal);
+  font-size: 13.5px;
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
+}
+
+.wfb-root-subpath {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-faint);
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* [ID 5.4] 캡슐형 상단 검색 입력창 (reference-ui.jpg Search... 스타일, Step C에서 Rust 검색 연결) */
+.wfb-search-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 168px;
+  height: 28px;
+  margin-right: 4px;
+  padding: 0 10px 0 8px;
+  gap: 6px;
+  border-radius: 999px;
+  background: var(--bg-secondary);
   border: 1px solid var(--border-subtle);
+  color: var(--text-faint);
+  transition: width 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 120ms ease, background-color 120ms ease;
+}
+
+.wfb-search-box:focus-within {
+  width: 224px;
+  background: var(--bg-primary);
+  border-color: var(--border-focus-card);
+  color: var(--text-muted);
+}
+
+.wfb-search-input {
+  width: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-normal);
+  font-size: 12.5px;
+  font-family: inherit;
+  user-select: text;
+}
+
+.wfb-search-input::placeholder {
+  color: var(--text-faint);
+}
+
+/* [ID 4.4] 커스텀 팝오버 드롭다운 메뉴 */
+.wfb-popover-menu {
+  position: fixed;
+  z-index: 950;
+  min-width: 168px;
+  padding: 5px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-m);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wfb-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-normal);
+  font-size: 12.5px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wfb-popover-item:hover {
+  background: var(--bg-hover);
+}
+
+.wfb-popover-item .wfb-svg-icon {
+  color: var(--text-muted);
+}
+
+.wfb-popover-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-subtle);
 }
 
 /* 작업공간 본체: 좌측 베이스캠프 + Flow 캔버스 */
@@ -245,7 +383,7 @@ body.is-row-resizing {
 
 /* [ID 4.2] 좌측 접이식 베이스캠프 사이드바 */
 .wfb-sidebar {
-  width: 204px;
+  width: 196px;
   flex-shrink: 0;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-subtle);
@@ -266,7 +404,7 @@ body.is-row-resizing {
 .wfb-sidebar-heading {
   font-size: 11px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text-faint);
   padding: 0 8px 4px;
   letter-spacing: 0.02em;
 }
@@ -275,25 +413,26 @@ body.is-row-resizing {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-right: 4px;
+  padding-right: 2px;
 }
 
 .wfb-sidebar-add-btn,
 .wfb-sidebar-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-faint);
   cursor: pointer;
   border-radius: 4px;
-  padding: 0 5px;
-  font-size: 13px;
-  line-height: 1.2;
+  padding: 2px;
 }
 
 .wfb-sidebar-add-btn:hover,
 .wfb-sidebar-remove-btn:hover {
   background: var(--bg-hover);
-  color: var(--text-primary);
+  color: var(--text-normal);
 }
 
 .wfb-sidebar-remove-btn {
@@ -310,24 +449,34 @@ body.is-row-resizing {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 5px 8px;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-s);
   background: transparent;
-  color: var(--text-primary);
+  color: var(--text-row);
   font-size: 12.5px;
+  font-family: inherit;
   text-align: left;
   cursor: pointer;
 }
 
+.wfb-sidebar-item .wfb-svg-icon {
+  color: var(--icon-muted);
+}
+
 .wfb-sidebar-item:hover {
   background: var(--bg-hover);
+  color: var(--text-normal);
 }
 
 .wfb-sidebar-item.is-active {
   background: var(--bg-active);
-  color: var(--accent);
+  color: var(--text-normal);
   font-weight: 600;
+}
+
+.wfb-sidebar-item.is-active .wfb-svg-icon {
+  color: var(--text-normal);
 }
 
 .wfb-sidebar-label {
@@ -342,7 +491,7 @@ body.is-row-resizing {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  background: var(--bg-canvas);
+  background: var(--bg-primary);
 }
 
 .wfb-pane {
@@ -352,7 +501,7 @@ body.is-row-resizing {
   height: 100%;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 12px 16px 8px;
+  padding: 12px 14px 8px;
   display: flex;
   flex-direction: column;
 }
@@ -369,19 +518,11 @@ body.is-row-resizing {
   height: 100%;
   min-height: 0;
   column-width: var(--flow-col-width, 260px);
-  column-gap: 14px;
+  column-gap: 12px;
   column-fill: auto;
 }
 
-.wfb-flow.is-empty {
-  width: 100%;
-  column-width: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* [ID 4.1.1] 열 사이 투명 리사이즈 오버레이 (카드 다단 분할과 독립적으로 열 경계선마다 배치) */
+/* [ID 4.1.1] 열 사이 투명 리사이즈 오버레이 */
 .wfb-col-resizers {
   position: absolute;
   top: 0;
@@ -396,7 +537,7 @@ body.is-row-resizing {
   position: absolute;
   top: 10px;
   bottom: 10px;
-  width: 14px;
+  width: 12px;
   pointer-events: auto;
   cursor: col-resize;
   display: flex;
@@ -413,56 +554,63 @@ body.is-row-resizing {
 }
 
 .wfb-col-resizer:hover::after {
-  background: rgba(37, 99, 235, 0.34);
+  background: rgba(24, 24, 27, 0.22);
 }
 
-/* [ID 4.1] 평소 테두리 없는 미니멀 카드 + 다단 경계 연속 이어짐(break-inside: auto + slice) */
-/* -> 열 바닥에 걸친 카드가 통째로 밀리지 않고 다음 열 상단으로 자연스럽게 이어지며 앞 바닥·뒷 천장 선을 열어 연속감 유지 */
+/* [ID 4.1] 평소 순수 미니멀 카드 + 다단 경계 연속 이어짐(break-inside: auto + slice) */
+/* -> reference-ui.jpg 톤: 비포커스 카드는 은은한 쿨그레이 표면, 포커스 카드만 중립 1px 선명 테두리 */
 .wfb-card {
   display: block;
   height: auto;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   padding: 4px 5px 4px;
   overflow: visible;
   break-inside: auto;
   -webkit-column-break-inside: auto;
   -webkit-box-decoration-break: slice;
   box-decoration-break: slice;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-m);
   border: 1px solid transparent;
+  background: var(--bg-card-subtle);
 }
 
-/* [ID 4.1.2] 높이 강제 고정 카드 -> 빈 영역까지 깔끔한 격자 감각 제공 */
+.wfb-card.is-root-card {
+  background: transparent;
+}
+
+/* [ID 4.1.2] 높이 강제 고정 카드 */
 .wfb-card.is-height-locked {
-  background: rgba(255, 255, 255, 0.72);
+  background: var(--bg-card-subtle);
   border-color: var(--border-locked);
 }
 
+/* [ID 4.1] 포커스 카드: 원색 파랑 금지 -> reference-ui.jpg의 중립 무채색 테두리 + 순백/연회색 톤 */
 .wfb-card.is-focused {
-  background: var(--bg-card-focus);
-  border-color: var(--border-focus);
+  background: var(--bg-primary);
+  border-color: var(--border-focus-card);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
 .wfb-card.is-dragging,
 .wfb-row.is-dragging {
-  opacity: 0.45;
+  opacity: 0.42;
 }
 
 .wfb-card.is-drag-over-card {
-  box-shadow: inset 0 2px 0 0 var(--accent);
-  background: rgba(37, 99, 235, 0.05);
+  box-shadow: inset 0 2px 0 0 var(--interactive-accent);
 }
 
 .wfb-row.is-drag-over-row {
-  box-shadow: inset 0 2px 0 0 var(--accent);
+  box-shadow: inset 0 2px 0 0 var(--interactive-accent);
 }
 
 .wfb-card-header {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 6px;
-  border-radius: var(--radius-sm);
+  min-height: 27px;
+  padding: 2px 6px;
+  border-radius: var(--radius-s);
   cursor: pointer;
   break-inside: avoid;
   break-after: avoid;
@@ -473,45 +621,59 @@ body.is-row-resizing {
 }
 
 .wfb-card-header.is-focused {
-  background: var(--bg-active);
+  background: var(--bg-focused-row);
+  box-shadow: inset 0 0 0 1px var(--border-focus-row);
 }
 
 .wfb-chevron {
-  font-size: 10px;
-  color: var(--text-muted);
-  width: 12px;
-  text-align: center;
+  color: var(--text-faint);
 }
 
+.wfb-card-folder-icon {
+  color: var(--icon-muted);
+}
+
+/* [ID 4.1] 폴더 헤더 색상: 비포커스는 절제된 슬레이트 블루(#4b7bb8), 포커스 카드는 선명한 딥 차콜(#1f2328) */
 .wfb-card-title {
-  font-weight: 600;
+  font-weight: 500;
   font-size: 13px;
-  color: var(--text-primary);
+  color: var(--folder-accent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
 }
 
+.wfb-card.is-focused .wfb-card-title {
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.wfb-card.is-focused .wfb-card-folder-icon {
+  color: var(--text-normal);
+}
+
 .wfb-card-lock-badge {
-  font-size: 10px;
-  opacity: 0.7;
+  color: var(--text-faint);
 }
 
 .wfb-card-count {
-  font-size: 11px;
-  color: var(--text-muted);
+  font-size: 11.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
 }
 
 .wfb-card-enter,
 .wfb-row-enter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-faint);
   cursor: pointer;
-  padding: 1px 5px;
+  padding: 2px;
   border-radius: 4px;
-  font-size: 12px;
   opacity: 0;
 }
 
@@ -524,14 +686,14 @@ body.is-row-resizing {
 
 .wfb-card-enter:hover,
 .wfb-row-enter:hover {
-  background: var(--bg-active);
-  color: var(--accent);
+  background: var(--bg-hover);
+  color: var(--text-normal);
 }
 
-/* [ID 4.1] Flow 카드 본문 -> overflow: visible 유지로 다단 분할(break-inside: auto) 보존 (스크롤은 가상 윈도우로 처리) */
+/* [ID 4.1] Flow 카드 본문 -> overflow: visible 유지로 다단 분할(break-inside: auto) 보존 */
 .wfb-card-body {
   margin-top: 2px;
-  margin-left: 10px;
+  margin-left: 11px;
   padding-left: 6px;
   padding-right: 2px;
   border-left: 1px solid var(--border-guide);
@@ -550,17 +712,17 @@ body.is-row-resizing {
   padding-left: 2px;
 }
 
-/* [ID 4.1.2] 높이 강제 고정용 투명 26px 스페이서 -> overflow 없이도 다단 연속 흐름과 고정 높이를 동시 충족 */
+/* [ID 4.1.2] 높이 강제 고정용 투명 25px 스페이서 */
 .wfb-spacer-row {
-  height: 26px;
+  height: 25px;
   pointer-events: none;
   break-inside: avoid;
 }
 
-/* [ID 4.1.3] 가상 윈도우 카드 스크롤 위치 인디케이터 (상/하 숨김 항목 수 표시) */
+/* [ID 4.1.3] 가상 윈도우 카드 스크롤 위치 인디케이터 */
 .wfb-card-window-badge {
   font-size: 10.5px;
-  color: var(--accent);
+  color: var(--text-muted);
   background: var(--bg-active);
   padding: 0 5px;
   border-radius: 99px;
@@ -574,7 +736,7 @@ body.is-row-resizing {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  height: 22px;
+  height: 21px;
   margin-top: 2px;
   padding: 0 2px;
   opacity: 0;
@@ -597,9 +759,12 @@ body.is-row-resizing {
 
 .wfb-preset-btn,
 .wfb-height-drag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-faint);
   font-size: 10.5px;
   font-family: inherit;
   padding: 1px 5px;
@@ -611,13 +776,12 @@ body.is-row-resizing {
 .wfb-preset-btn:hover,
 .wfb-height-drag:hover {
   background: var(--bg-hover);
-  color: var(--text-primary);
+  color: var(--text-normal);
 }
 
 .wfb-preset-btn.is-active {
   background: var(--bg-active);
-  color: var(--accent);
-  border-color: rgba(37, 99, 235, 0.2);
+  color: var(--text-normal);
   font-weight: 600;
 }
 
@@ -625,14 +789,15 @@ body.is-row-resizing {
   cursor: ns-resize;
 }
 
-/* [ID 1.3] 파일 행 0ms 즉각 호버 반응 (transition 의도적 배제 + 행 중간 쪼개짐 방지) */
+/* [ID 1.3] 파일 행 0ms 즉각 호버 반응 (transition 의도적 배제 + 중립 포커스 테두리) */
 .wfb-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
+  height: 25px;
   padding-right: 6px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-s);
+  color: var(--text-row);
   cursor: default;
   break-inside: avoid;
 }
@@ -642,19 +807,22 @@ body.is-row-resizing {
 }
 
 .wfb-row.is-focused {
-  background: var(--bg-active);
+  background: var(--bg-focused-row);
+  box-shadow: inset 0 0 0 1px var(--border-focus-row);
+  color: var(--text-normal);
+}
+
+.wfb-row.is-dir .wfb-row-name {
+  color: var(--folder-accent);
 }
 
 .wfb-row-chevron {
-  font-size: 9px;
-  color: var(--text-muted);
-  width: 10px;
-  flex-shrink: 0;
+  color: var(--text-faint);
+  width: 12px;
 }
 
 .wfb-row-icon {
-  font-size: 13px;
-  flex-shrink: 0;
+  color: var(--icon-muted);
 }
 
 .wfb-row-name {
@@ -666,60 +834,69 @@ body.is-row-resizing {
   font-size: 12.8px;
 }
 
-/* [ID 6.2] 7색 파스텔 형광펜 & 굵게(Bold) 강조 스타일 */
+/* [ID 6.2] 원본 플러그인(obsidian-plugin-styles.css) 7색 저채도 파스텔 형광펜 & 굵게 */
 .wfb-name-text {
-  padding: 0 3px;
-  border-radius: 3px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 .wfb-name-text.is-bold {
   font-weight: 700;
+  color: var(--text-normal);
 }
 
 .wfb-name-text.hl-gray {
-  background: rgba(212, 212, 216, 0.72);
+  background-color: var(--hl-gray);
 }
 .wfb-name-text.hl-yellow {
-  background: rgba(254, 240, 138, 0.85);
+  background-color: var(--hl-yellow);
 }
 .wfb-name-text.hl-green {
-  background: rgba(187, 247, 208, 0.82);
+  background-color: var(--hl-green);
 }
 .wfb-name-text.hl-blue {
-  background: rgba(191, 219, 254, 0.85);
+  background-color: var(--hl-blue);
 }
 .wfb-name-text.hl-purple {
-  background: rgba(233, 213, 255, 0.85);
+  background-color: var(--hl-purple);
 }
 .wfb-name-text.hl-pink {
-  background: rgba(251, 207, 232, 0.85);
+  background-color: var(--hl-pink);
 }
 .wfb-name-text.hl-orange {
-  background: rgba(254, 215, 170, 0.88);
+  background-color: var(--hl-orange);
 }
 
-/* [ID 6.2] 미니멀 우측 압정 아이콘 -> 고정 항목은 항상 작게 노출, 미고정 항목은 호버 시만 표시 */
+/* [ID 6.2] 미니멀 선형 압정 아이콘 -> 고정 항목은 은은하게 노출, 미고정 항목은 호버 시만 표시 */
 .wfb-row-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
+  color: var(--text-faint);
   cursor: pointer;
-  padding: 0 2px;
-  font-size: 10px;
+  padding: 2px;
+  border-radius: 4px;
   opacity: 0;
   flex-shrink: 0;
 }
 
 .wfb-row-pin.is-pinned {
   opacity: 0.78;
+  color: var(--text-muted);
 }
 
 .wfb-row:hover .wfb-row-pin {
-  opacity: 0.45;
+  opacity: 0.4;
 }
 
 .wfb-row:hover .wfb-row-pin.is-pinned,
 .wfb-row-pin:hover {
   opacity: 1 !important;
+  color: var(--text-normal);
 }
 
 /* [ID 6.2] 7색 파스텔 형광펜 플로팅 팔레트 */
@@ -728,12 +905,12 @@ body.is-row-resizing {
   z-index: 900;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 8px;
-  background: var(--bg-surface);
+  gap: 3px;
+  padding: 5px 7px;
+  background: var(--bg-primary);
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  border-radius: 9px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .wfb-hl-swatch {
@@ -742,7 +919,7 @@ body.is-row-resizing {
   gap: 4px;
   padding: 3px 6px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   cursor: pointer;
 }
@@ -752,67 +929,61 @@ body.is-row-resizing {
 }
 
 .wfb-hl-swatch.is-selected {
-  border-color: var(--accent);
+  border-color: var(--border-focus-row);
   background: var(--bg-active);
 }
 
 .wfb-hl-dot {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
-  border: 1px solid rgba(15, 23, 42, 0.14);
+  border: 1px solid rgba(24, 24, 27, 0.14);
 }
 
 .wfb-hl-key {
   font-size: 10.5px;
-  color: var(--text-muted);
+  color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
 
 .wfb-hl-clear {
   border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
-  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  color: var(--text-muted);
   font-size: 11px;
   font-family: inherit;
-  padding: 3px 7px;
-  border-radius: 6px;
+  padding: 2px 7px;
+  border-radius: 5px;
   cursor: pointer;
   margin-left: 2px;
 }
 
 .wfb-hl-clear:hover {
   background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.wfb-status-left.is-toast {
-  color: var(--accent);
-  font-weight: 600;
+  color: var(--text-normal);
 }
 
 .wfb-row-date {
   flex-shrink: 0;
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
 
 .wfb-cloud-badge {
-  font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-faint);
 }
 
 .wfb-card-empty {
   padding: 4px 8px;
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--text-faint);
 }
 
 .wfb-empty {
   padding: 48px 24px;
   text-align: center;
-  color: var(--text-muted);
+  color: var(--text-faint);
 }
 
 .wfb-empty.is-error {
@@ -824,12 +995,12 @@ body.is-row-resizing {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 25px;
+  height: 24px;
   padding: 0 12px;
-  background: var(--bg-surface);
-  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  border-top: 1px solid var(--border-faint);
   font-size: 11.5px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   gap: 12px;
 }
 
@@ -840,12 +1011,17 @@ body.is-row-resizing {
   flex: 1;
 }
 
-.wfb-status-right {
-  flex-shrink: 0;
-  color: var(--text-muted);
+.wfb-status-left.is-toast {
+  color: var(--text-normal);
+  font-weight: 600;
 }
 
-/* [ID 4.1] 슬림 호버 스크롤바 */
+.wfb-status-right {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
+/* [ID 4.1] 슬림 호버 스크롤바 (scrollbar-width: thin 미사용 -> Chromium WebKit 커스텀 보존) */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -861,5 +1037,5 @@ body.is-row-resizing {
 }
 
 *:hover::-webkit-scrollbar-thumb {
-  background: rgba(15, 23, 42, 0.18);
+  background: rgba(24, 24, 27, 0.18);
 }

@@ -13,10 +13,11 @@ import {
   isItemPinned,
 } from "../state/store";
 import type { CardSizeConfig, CardSizePreset, FolderCard, FsEntry, TabState } from "../types";
-import { formatCompactDate, getFallbackIcon } from "./format";
+import { formatCompactDate } from "./format";
+import { createIcon, getEntryIconName } from "./icons";
 
-const FLOW_COLUMN_GAP = 14;
-const PANE_PADDING_LEFT = 16;
+const FLOW_COLUMN_GAP = 12;
+const PANE_PADDING_LEFT = 14;
 
 export interface FlowBoardCallbacks {
   onFocusPane: (tabId: string) => void;
@@ -371,10 +372,8 @@ function renderCard(
       cb.onToggleCardCollapse(card.path);
     });
 
-    const chevron = document.createElement("span");
-    chevron.className = "wfb-chevron";
-    chevron.textContent = isCollapsed ? "▸" : "▾";
-    header.appendChild(chevron);
+    header.appendChild(createIcon(isCollapsed ? "chevron-right" : "chevron-down", 13, "wfb-chevron"));
+    header.appendChild(createIcon("folder", 14, "wfb-card-folder-icon"));
 
     const titleWrap = document.createElement("span");
     titleWrap.className = "wfb-card-title";
@@ -387,9 +386,7 @@ function renderCard(
     header.appendChild(titleWrap);
 
     if (sizeCfg.locked) {
-      const lockBadge = document.createElement("span");
-      lockBadge.className = "wfb-card-lock-badge";
-      lockBadge.textContent = "🔒";
+      const lockBadge = createIcon("lock", 11, "wfb-card-lock-badge");
       lockBadge.title = "높이 강제 고정 활성 (L 키로 토글)";
       header.appendChild(lockBadge);
     }
@@ -410,8 +407,8 @@ function renderCard(
     const enterBtn = document.createElement("button");
     enterBtn.type = "button";
     enterBtn.className = "wfb-card-enter";
-    enterBtn.textContent = "→";
     enterBtn.title = "이 폴더로 들어가기 (Ctrl+클릭: 새 탭)";
+    enterBtn.appendChild(createIcon("arrow-right", 13));
     enterBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       cb.onEnterFolder(tab.id, card.path, card.name, e.ctrlKey || e.metaKey);
@@ -524,7 +521,10 @@ function renderCardFooter(
   const lockBtn = document.createElement("button");
   lockBtn.type = "button";
   lockBtn.className = `wfb-preset-btn wfb-lock-btn${sizeCfg.locked ? " is-active" : ""}`;
-  lockBtn.textContent = sizeCfg.locked ? "🔒 고정됨" : "🔓 고정";
+  lockBtn.appendChild(createIcon(sizeCfg.locked ? "lock" : "unlock", 11));
+  const lockText = document.createElement("span");
+  lockText.textContent = sizeCfg.locked ? "고정" : "고정";
+  lockBtn.appendChild(lockText);
   lockBtn.title = "카드 높이 강제 고정 (파일이 적어도 지정 높이를 유지)";
   lockBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -544,7 +544,16 @@ function renderCardFooter(
   const dragHandle = document.createElement("button");
   dragHandle.type = "button";
   dragHandle.className = "wfb-height-drag";
-  dragHandle.textContent = sizeCfg.preset === "custom" ? `↕ ${sizeCfg.rows ?? 15}줄` : "↕";
+  const renderDragLabel = (rows?: number) => {
+    dragHandle.textContent = "";
+    dragHandle.appendChild(createIcon("chevrons-up-down", 11));
+    if (rows !== undefined) {
+      const s = document.createElement("span");
+      s.textContent = `${rows}줄`;
+      dragHandle.appendChild(s);
+    }
+  };
+  renderDragLabel(sizeCfg.preset === "custom" ? (sizeCfg.rows ?? 15) : undefined);
   dragHandle.title = "상하 드래그로 카드 표시 줄 수 조절";
   dragHandle.addEventListener("mousedown", (e) => {
     e.preventDefault();
@@ -562,7 +571,7 @@ function renderCardFooter(
       currentRows = nextRows;
       const liveCfg: CardSizeConfig = { preset: "custom", rows: currentRows, locked: true };
       populateCardBody(bodyEl, flatRows, offset, currentRows, liveCfg, card.path, tab, state, cb);
-      dragHandle.textContent = `↕ ${currentRows}줄`;
+      renderDragLabel(currentRows);
     };
 
     const onUp = () => {
@@ -661,17 +670,10 @@ function createEntryRow(
   });
 
   if (entry.isDir) {
-    const chev = document.createElement("span");
-    chev.className = "wfb-row-chevron";
-    chev.textContent = isExpanded ? "▾" : "▸";
-    row.appendChild(chev);
+    row.appendChild(createIcon(isExpanded ? "chevron-down" : "chevron-right", 12, "wfb-row-chevron"));
   }
 
-  const iconInfo = getFallbackIcon(entry.isDir, entry.extension);
-  const ico = document.createElement("span");
-  ico.className = `wfb-row-icon ${iconInfo.cls}`;
-  ico.textContent = iconInfo.glyph;
-  row.appendChild(ico);
+  row.appendChild(createIcon(getEntryIconName(entry.isDir, entry.extension), 14, "wfb-row-icon"));
 
   const nameWrap = document.createElement("span");
   nameWrap.className = "wfb-row-name";
@@ -683,9 +685,7 @@ function createEntryRow(
   row.appendChild(nameWrap);
 
   if (entry.isCloudPlaceholder) {
-    const cloud = document.createElement("span");
-    cloud.className = "wfb-cloud-badge";
-    cloud.textContent = "☁";
+    const cloud = createIcon("cloud", 12, "wfb-cloud-badge");
     cloud.title = "클라우드 전용 파일";
     row.appendChild(cloud);
   }
@@ -700,8 +700,8 @@ function createEntryRow(
   const pinBtn = document.createElement("button");
   pinBtn.type = "button";
   pinBtn.className = `wfb-row-pin${pinned ? " is-pinned" : ""}`;
-  pinBtn.textContent = "📌";
   pinBtn.title = pinned ? "상단 고정 해제 (P · 드래그로 고정 순서 변경)" : "상단 고정 (P)";
+  pinBtn.appendChild(createIcon("pin", 11));
   pinBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     cb.onTogglePinItem(parentPath, entry.path);
@@ -712,8 +712,8 @@ function createEntryRow(
     const enterBtn = document.createElement("button");
     enterBtn.type = "button";
     enterBtn.className = "wfb-row-enter";
-    enterBtn.textContent = "→";
     enterBtn.title = "이 폴더로 들어가기";
+    enterBtn.appendChild(createIcon("arrow-right", 12));
     enterBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       cb.onEnterFolder(tab.id, entry.path, entry.name, e.ctrlKey || e.metaKey);

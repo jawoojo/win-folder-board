@@ -20,7 +20,7 @@ export function renderStatusBar(container: HTMLElement, state: AppState): void {
       entry.isDir ? "폴더" : formatBytes(entry.size),
     ];
     if (entry.isCloudPlaceholder) {
-      metaParts.push("☁ 클라우드 전용");
+      metaParts.push("클라우드 전용");
     }
     left.textContent = metaParts.join("  ·  ");
     left.title = entry.path;
