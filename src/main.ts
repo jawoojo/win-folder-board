@@ -18,10 +18,12 @@ import {
 } from "./state/persistence";
 import {
   DEFAULT_COLUMN_WIDTH,
+  ROOT_FILES_ORDER_KEY,
   createInitialState,
   createTab,
   findEntryByPath,
   getActiveTab,
+  getCardOrderKey,
   getCardSizeConfig,
   getOrderedCards,
   getSecondaryTab,
@@ -39,11 +41,27 @@ import { renderTabBar } from "./ui/tab-bar";
 
 const state = createInitialState();
 
+const appEl = document.getElementById("app")!;
 const tabBarEl = document.getElementById("tab-bar")!;
 const toolbarEl = document.getElementById("toolbar")!;
 const sidebarEl = document.getElementById("sidebar")!;
 const boardPanesEl = document.getElementById("board-panes")!;
 const statusBarEl = document.getElementById("status-bar")!;
+
+const darkMediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+// [ID 4.8] 테마 모드 적용 (system = OS 다크모드 실시간 추종, light/dark = 수동 고정)
+function applyTheme(): void {
+  const resolved =
+    state.theme === "system" ? (darkMediaQuery.matches ? "dark" : "light") : state.theme;
+  document.documentElement.dataset.theme = resolved;
+}
+
+darkMediaQuery.addEventListener("change", () => {
+  if (state.theme === "system") {
+    applyTheme();
+  }
+});
 
 let toastTimer: number | null = null;
 
@@ -130,21 +148,19 @@ function reorderPinnedItem(parentPath: string, fromItemPath: string, toItemPath:
   renderAll();
 }
 
-function getCurrentFolderPathsForRoot(rootPath: string): string[] {
+function getCurrentCardOrderKeysForRoot(rootPath: string): string[] {
   const tab = state.tabs.find((t) => t.rootPath === rootPath && t.snapshot);
   if (!tab?.snapshot) return [];
-  return getOrderedCards(state, rootPath, tab.snapshot.cards)
-    .filter((c) => !c.isRootFiles)
-    .map((c) => c.path);
+  return getOrderedCards(state, rootPath, tab.snapshot.cards).map((c) => getCardOrderKey(c));
 }
 
-function reorderFolderCard(rootPath: string, fromCardPath: string, toCardPath: string): void {
-  const order = getCurrentFolderPathsForRoot(rootPath);
-  const fromIdx = order.indexOf(fromCardPath);
-  const toIdx = order.indexOf(toCardPath);
+function reorderFolderCard(rootPath: string, fromOrderKey: string, toOrderKey: string): void {
+  const order = getCurrentCardOrderKeysForRoot(rootPath);
+  const fromIdx = order.indexOf(fromOrderKey);
+  const toIdx = order.indexOf(toOrderKey);
   if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
 
-  pushUndoSnapshot(state, "폴더 순서 변경");
+  pushUndoSnapshot(state, "카드 순서 변경");
   const [moved] = order.splice(fromIdx, 1);
   order.splice(toIdx, 0, moved);
   state.folderOrder.set(rootPath, order);
@@ -152,13 +168,13 @@ function reorderFolderCard(rootPath: string, fromCardPath: string, toCardPath: s
   renderAll();
 }
 
-function moveFolderCardByDelta(rootPath: string, cardPath: string, delta: number): void {
-  const order = getCurrentFolderPathsForRoot(rootPath);
-  const idx = order.indexOf(cardPath);
+function moveFolderCardByDelta(rootPath: string, orderKey: string, delta: number): void {
+  const order = getCurrentCardOrderKeysForRoot(rootPath);
+  const idx = order.indexOf(orderKey);
   const nextIdx = idx + delta;
   if (idx === -1 || nextIdx < 0 || nextIdx >= order.length) return;
 
-  pushUndoSnapshot(state, "폴더 순서 이동");
+  pushUndoSnapshot(state, "카드 순서 이동");
   const [moved] = order.splice(idx, 1);
   order.splice(nextIdx, 0, moved);
   state.folderOrder.set(rootPath, order);
@@ -166,13 +182,14 @@ function moveFolderCardByDelta(rootPath: string, cardPath: string, delta: number
   renderAll();
 }
 
-// [ID 6.1] 1회성 폴더 정렬 (잠금 없음 -> 정렬 직후 곧바로 자유 드래그 가능)
+// [ID 6.1] 1회성 폴더 정렬 (잠금 없음 -> 정렬 직후 곧바로 자유 드래그 가능, 직속 카드는 맨 앞 정돈)
 function applyOneShotFolderSort(mode: FolderOneShotSort): void {
   const active = getActiveTab(state);
   if (!active?.snapshot) return;
 
+  const hasRoot = active.snapshot.cards.some((c) => c.isRootFiles);
   const folderCards = active.snapshot.cards.filter((c) => !c.isRootFiles);
-  if (folderCards.length < 2) return;
+  if (folderCards.length < 2 && !hasRoot) return;
 
   pushUndoSnapshot(state, "폴더 1회 정렬");
   const sorted = [...folderCards];
@@ -192,10 +209,9 @@ function applyOneShotFolderSort(mode: FolderOneShotSort): void {
     }
   });
 
-  state.folderOrder.set(
-    active.rootPath,
-    sorted.map((c) => c.path),
-  );
+  const nextKeys = sorted.map((c) => c.path);
+  if (hasRoot) nextKeys.unshift(ROOT_FILES_ORDER_KEY);
+  state.folderOrder.set(active.rootPath, nextKeys);
   scheduleSave(state);
   showToast("폴더 1회 정렬 완료");
   renderAll();
@@ -397,6 +413,60 @@ function renderToolbar(): void {
   });
   right.appendChild(dateBtn);
 
+  // [ID 4.1.4] 2단계 이상 하위 폴더 세로 계층선 일괄 토글 (호버·포커스 카드에서 노출)
+  const guidesBtn = document.createElement("button");
+  guidesBtn.type = "button";
+  guidesBtn.className = `wfb-tool-btn${state.showSubfolderGuides ? " is-active" : ""}`;
+  guidesBtn.title = state.showSubfolderGuides
+    ? "하위 폴더 세로 계층선: 켜짐 (호버·포커스 시 표시)"
+    : "하위 폴더 세로 계층선: 꺼짐";
+  guidesBtn.appendChild(createIcon("list-tree", 15));
+  guidesBtn.addEventListener("click", () => {
+    state.showSubfolderGuides = !state.showSubfolderGuides;
+    scheduleSave(state);
+    showToast(state.showSubfolderGuides ? "하위 폴더 계층선 켜짐" : "하위 폴더 계층선 꺼짐");
+    renderAll();
+  });
+  right.appendChild(guidesBtn);
+
+  // [ID 4.1.6] Flow 카드 상시 테두리·배경 표시 토글 (원본 플러그인 [ID 6.5.107] 계승)
+  const bordersBtn = document.createElement("button");
+  bordersBtn.type = "button";
+  bordersBtn.className = `wfb-tool-btn${state.showCardBorders ? " is-active" : ""}`;
+  bordersBtn.title = state.showCardBorders
+    ? "카드 테두리·배경: 상시 표시 (클릭하여 미니멀 모드로 전환)"
+    : "카드 테두리·배경: 포커스 시만 표시 (클릭하여 상시 표시)";
+  bordersBtn.appendChild(createIcon("square", 14));
+  bordersBtn.addEventListener("click", () => {
+    state.showCardBorders = !state.showCardBorders;
+    scheduleSave(state);
+    showToast(state.showCardBorders ? "카드 테두리·배경: 상시 표시" : "카드 테두리·배경: 포커스 시만");
+    renderAll();
+  });
+  right.appendChild(bordersBtn);
+
+  // [ID 4.8] 다크/라이트/시스템 테마 3단계 순환 버튼
+  const themeBtn = document.createElement("button");
+  themeBtn.type = "button";
+  themeBtn.className = "wfb-tool-btn";
+  const themeIcon =
+    state.theme === "dark" ? "moon" : state.theme === "light" ? "sun" : "monitor";
+  const themeLabel =
+    state.theme === "dark" ? "다크 모드" : state.theme === "light" ? "라이트 모드" : "시스템 테마";
+  themeBtn.title = `테마: ${themeLabel} (클릭하여 전환)`;
+  themeBtn.appendChild(createIcon(themeIcon, 15));
+  themeBtn.addEventListener("click", () => {
+    state.theme =
+      state.theme === "system" ? "light" : state.theme === "light" ? "dark" : "system";
+    applyTheme();
+    scheduleSave(state);
+    const nextLabel =
+      state.theme === "dark" ? "다크 모드" : state.theme === "light" ? "라이트 모드" : "시스템 테마";
+    showToast(`테마: ${nextLabel}`);
+    renderToolbar();
+  });
+  right.appendChild(themeBtn);
+
   const refreshBtn = document.createElement("button");
   refreshBtn.type = "button";
   refreshBtn.className = "wfb-tool-btn";
@@ -443,7 +513,8 @@ function createBoardCallbacks(): FlowBoardCallbacks {
       tab.focusedCardPath = cardPath;
       tab.focusedItemPath = itemPath;
       state.inspectedEntry = findEntryByPath(state, tab, itemPath);
-      applyFocusDom(boardPanesEl, tab);
+      // [ID 4.1.5] 마우스 클릭 시 scrollIntoView 비활성 -> 우측 끝 카드 클릭할 때 불필요한 가로 점프 방지
+      applyFocusDom(boardPanesEl, tab, false);
       renderStatusBar(statusBarEl, state);
     },
     onUpdateCardSize: (cardPath, config) => {
@@ -470,6 +541,10 @@ function createBoardCallbacks(): FlowBoardCallbacks {
 }
 
 function renderAll(): void {
+  applyTheme();
+  appEl.classList.toggle("has-subfolder-guides", state.showSubfolderGuides);
+  appEl.classList.toggle("has-card-borders", state.showCardBorders);
+
   renderTabBar(tabBarEl, state, {
     onSelectTab: (tabId) => {
       state.activeTabId = tabId;
@@ -683,6 +758,7 @@ async function toggleSubfolder(folderPath: string): Promise<void> {
 }
 
 async function bootstrap(): Promise<void> {
+  applyTheme();
   bindKeyboardNavigation(state, {
     boardPanesEl,
     onFocusUpdated: () => renderStatusBar(statusBarEl, state),

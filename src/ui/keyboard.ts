@@ -56,7 +56,8 @@ function getCardTargets(cardEl: HTMLElement): FocusTarget[] {
 }
 
 // [ID 5.3] O(1) DOM 포커스 타겟 갱신 -> 방향키 이동 시 보드 전체 재렌더링 없이 포커스 클래스만 교체
-export function applyFocusDom(boardPanesEl: HTMLElement, tab: TabState): void {
+// -> 마우스 클릭 시에는 shouldScrollIntoView=false로 호출해 오른쪽 가장자리 카드 클릭 시 불필요한 화면 점프 방지
+export function applyFocusDom(boardPanesEl: HTMLElement, tab: TabState, shouldScrollIntoView = true): void {
   const pane = getActivePaneEl(boardPanesEl, tab.id);
   if (!pane) return;
 
@@ -83,8 +84,10 @@ export function applyFocusDom(boardPanesEl: HTMLElement, tab: TabState): void {
 
   if (focusEl) {
     focusEl.classList.add("is-focused");
-    focusEl.scrollIntoView({ block: "nearest", inline: "nearest" });
-  } else {
+    if (shouldScrollIntoView) {
+      focusEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  } else if (shouldScrollIntoView) {
     cardEl.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 }
@@ -243,17 +246,18 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
     const cards = Array.from(pane.querySelectorAll<HTMLElement>(".wfb-card"));
     if (cards.length === 0) return;
 
-    // [ID 6.1] Shift + ←/→ -> 포커스된 폴더 카드 순서 1칸 좌/우 이동
+    // [ID 6.1 / 6.1.1] Shift + ←/→ -> 포커스된 카드(직속 파일 카드 포함) 순서 1칸 좌/우 이동
     if (!mod && !e.altKey && e.shiftKey && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
       if (tab.focusedCardPath) {
         const cardEl = pane.querySelector<HTMLElement>(
           `.wfb-card[data-card-path="${CSS.escape(tab.focusedCardPath)}"]`,
         );
-        if (cardEl && cardEl.dataset.isRootFiles !== "1") {
+        const orderKey = cardEl?.dataset.orderKey;
+        if (orderKey) {
           e.preventDefault();
           actions.onMoveFolderCardByDelta(
             tab.rootPath,
-            tab.focusedCardPath,
+            orderKey,
             e.code === "ArrowRight" ? 1 : -1,
           );
         }

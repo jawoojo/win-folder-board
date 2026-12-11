@@ -5,7 +5,7 @@ import {
 } from "../services/ipc";
 import type { CardSizeConfig, HighlightColor, PersistedState } from "../types";
 import type { AppState, UndoSnapshot } from "./store";
-import { DEFAULT_COLUMN_WIDTH, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH } from "./store";
+import { DEFAULT_COLUMN_WIDTH, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, ROOT_FILES_ORDER_KEY } from "./store";
 
 const SAVE_DEBOUNCE_MS = 250;
 const MAX_UNDO_DEPTH = 50;
@@ -35,6 +35,9 @@ export function serializeState(state: AppState): PersistedState {
 
   return {
     version: 1,
+    theme: state.theme,
+    showSubfolderGuides: state.showSubfolderGuides,
+    showCardBorders: state.showCardBorders,
     columnWidth: state.columnWidth,
     sidebarOpen: state.sidebarOpen,
     showCompactDate: state.showCompactDate,
@@ -92,6 +95,15 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
 
     if (typeof parsed.sidebarOpen === "boolean") state.sidebarOpen = parsed.sidebarOpen;
     if (typeof parsed.showCompactDate === "boolean") state.showCompactDate = parsed.showCompactDate;
+    if (parsed.theme === "system" || parsed.theme === "light" || parsed.theme === "dark") {
+      state.theme = parsed.theme;
+    }
+    if (typeof parsed.showSubfolderGuides === "boolean") {
+      state.showSubfolderGuides = parsed.showSubfolderGuides;
+    }
+    if (typeof parsed.showCardBorders === "boolean") {
+      state.showCardBorders = parsed.showCardBorders;
+    }
     if (parsed.fileSortMode === "modified" || parsed.fileSortMode === "name") {
       state.fileSortMode = parsed.fileSortMode;
     }
@@ -187,7 +199,10 @@ export async function runOrphanGcIfDue(state: AppState): Promise<number> {
   }
   for (const [root, list] of state.folderOrder.entries()) {
     tracked.add(root);
-    for (const folder of list) tracked.add(folder);
+    for (const folder of list) {
+      // [ID 6.1.1 / 7.2] 직속 파일 카드 가상 키는 디스크 경로가 아니므로 GC 검사 대상에서 보호 제외
+      if (folder !== ROOT_FILES_ORDER_KEY) tracked.add(folder);
+    }
   }
 
   if (tracked.size === 0) {

@@ -7,6 +7,7 @@ import {
   cardWindowKey,
   flattenCardRows,
   getActiveTab,
+  getCardOrderKey,
   getCardSizeConfig,
   getOrderedCards,
   getSecondaryTab,
@@ -18,6 +19,15 @@ import { createIcon, getEntryIconName } from "./icons";
 
 const FLOW_COLUMN_GAP = 12;
 const PANE_PADDING_LEFT = 14;
+// [ID 4.1.3] 가상 윈도우 휠 누적 임계치(px) & 1회 이벤트 최대 이동 행 상한
+// -> Mac 트랙패드 미세 deltaY 폭주 및 Windows 120px 노치 과속(4칸 점프)을 동시에 방어해 1~2칸씩 정밀 스크롤
+const CARD_WHEEL_STEP_PX = 50;
+const CARD_WHEEL_MAX_ROWS_PER_EVENT = 2;
+const CARD_WHEEL_RESET_MS = 180;
+
+// [ID 4.1.3] 카드별 픽셀 누적기 및 유휴 리셋 타이머
+const cardWheelAccum = new Map<string, number>();
+const cardWheelTimers = new Map<string, number>();
 
 export interface FlowBoardCallbacks {
   onFocusPane: (tabId: string) => void;
@@ -35,7 +45,7 @@ export interface FlowBoardCallbacks {
 }
 
 // [ID 6.1] 내부 드래그 종류 식별용 인메모리 페이로드 (HTML5 dataTransfer 보안 제약 회피)
-let activeCardDrag: { rootPath: string; cardPath: string } | null = null;
+let activeCardDrag: { rootPath: string; orderKey: string } | null = null;
 let activePinnedDrag: { parentPath: string; itemPath: string } | null = null;
 
 // [ID 4.1.2] 프리셋별 표시 행 한도 계산 (대=1열 꽉참, ∞=무제한)
@@ -56,13 +66,74 @@ export function computeCardRowLimit(cfg: CardSizeConfig, paneHeight: number): nu
   }
 }
 
+// [ID 4.1.5] 실제 카드 요소들만의 최우측 콘텐츠 좌표 측정 (임시 우측 여백 앵커 제외 -> 팬텀 리사이저 방지)
+function measureActualCardsRightEdge(pane: HTMLElement): number {
+  const paneRect = pane.getBoundingClientRect();
+  let maxRight = PANE_PADDING_LEFT;
+  pane.querySelectorAll<HTMLElement>(".wfb-card").forEach((card) => {
+    const r = card.getBoundingClientRect();
+    const rightInPane = r.right - paneRect.left + pane.scrollLeft;
+    if (rightInPane > maxRight) maxRight = rightInPane;
+  });
+  return Math.ceil(maxRight + PANE_PADDING_LEFT);
+}
+
+// [ID 4.1.5] 오른쪽 끝 폴더 접기 시 브라우저 scrollLeft 강제 클램핑(화면 점프) 방어용 동적 우측 여백 적용
+// -> 사용자가 왼쪽으로 가로 스크롤하면 여백이 자연스럽게 0으로 회수됨
+function restoreScrollWithTrailingSlack(
+  pane: HTMLElement,
+  savedScrollLeft: number,
+  sameRoot: boolean,
+): void {
+  if (!sameRoot || savedScrollLeft <= 0) {
+    pane.scrollLeft = 0;
+    return;
+  }
+
+  const naturalScrollWidth = pane.scrollWidth;
+  const neededRightEdge = Math.ceil(savedScrollLeft + pane.clientWidth);
+
+  if (neededRightEdge > naturalScrollWidth) {
+    const slack = document.createElement("div");
+    slack.className = "wfb-tail-slack";
+    slack.style.left = `${neededRightEdge - 1}px`;
+    pane.appendChild(slack);
+
+    let currentSlackRight = neededRightEdge;
+    pane.addEventListener(
+      "scroll",
+      () => {
+        const viewRight = Math.ceil(pane.scrollLeft + pane.clientWidth);
+        if (viewRight < currentSlackRight) {
+          const nextSlack = Math.max(naturalScrollWidth, viewRight);
+          if (nextSlack <= naturalScrollWidth) {
+            slack.remove();
+            currentSlackRight = naturalScrollWidth;
+          } else {
+            currentSlackRight = nextSlack;
+            slack.style.left = `${nextSlack - 1}px`;
+          }
+        }
+      },
+      { passive: true },
+    );
+  }
+
+  pane.scrollLeft = savedScrollLeft;
+}
+
 // [ID 4.1] Flow 단일 2D 보드 렌더러 (순수 좌우 가로 스크롤 + 다단 연속 이어짐 + 가상 윈도우 스크롤)
 export function renderBoardPanes(container: HTMLElement, state: AppState, cb: FlowBoardCallbacks): void {
-  // [ID 4.1.1] 리렌더 시 기존 패인 가로 스크롤 위치 보존 -> 실시간 감시 갱신 때 화면 튐 방지
-  const prevScrolls = new Map<string, number>();
+  // [ID 4.1.1 / 4.1.5] 리렌더 시 기존 패인 가로 스크롤 위치와 루트 경로 보존 -> 접기/펼치기·실시간 감시 시 화면 점프 차단
+  const prevPaneState = new Map<string, { scrollLeft: number; rootPath: string }>();
   container.querySelectorAll<HTMLElement>(".wfb-pane[data-tab-id]").forEach((el) => {
     const id = el.dataset.tabId;
-    if (id) prevScrolls.set(id, el.scrollLeft);
+    if (id) {
+      prevPaneState.set(id, {
+        scrollLeft: el.scrollLeft,
+        rootPath: el.dataset.rootPath ?? "",
+      });
+    }
   });
 
   const paneHeight = container.clientHeight || window.innerHeight - 100;
@@ -75,8 +146,10 @@ export function renderBoardPanes(container: HTMLElement, state: AppState, cb: Fl
   if (primary) {
     const pane = renderSinglePane(primary, true, paneHeight, state, cb);
     container.appendChild(pane);
-    const savedLeft = prevScrolls.get(primary.id);
-    if (savedLeft !== undefined) pane.scrollLeft = savedLeft;
+    const prev = prevPaneState.get(primary.id);
+    if (prev) {
+      restoreScrollWithTrailingSlack(pane, prev.scrollLeft, prev.rootPath === primary.rootPath);
+    }
     requestAnimationFrame(() => rebuildColumnResizers(pane, container, state, cb));
   }
 
@@ -84,8 +157,10 @@ export function renderBoardPanes(container: HTMLElement, state: AppState, cb: Fl
   if (state.splitEnabled && secondary) {
     const pane = renderSinglePane(secondary, false, paneHeight, state, cb);
     container.appendChild(pane);
-    const savedLeft = prevScrolls.get(secondary.id);
-    if (savedLeft !== undefined) pane.scrollLeft = savedLeft;
+    const prev = prevPaneState.get(secondary.id);
+    if (prev) {
+      restoreScrollWithTrailingSlack(pane, prev.scrollLeft, prev.rootPath === secondary.rootPath);
+    }
     requestAnimationFrame(() => rebuildColumnResizers(pane, container, state, cb));
   }
 }
@@ -100,15 +175,12 @@ function renderSinglePane(
   const pane = document.createElement("section");
   pane.className = `wfb-pane${isPrimary ? " is-active-pane" : ""}`;
   pane.dataset.tabId = tab.id;
+  pane.dataset.rootPath = tab.rootPath;
   pane.addEventListener("mousedown", () => {
     if (!isPrimary) cb.onFocusPane(tab.id);
   });
 
-  // [ID 4.1.3] Flow 휠 라우팅 (기존 폴더보드 UX 동일)
-  // -> Shift+휠: 무조건 보드 가로 스크롤
-  // -> 트랙패드 가로 스와이프(|deltaX| > |deltaY|): 네이티브 가로 스크롤
-  // -> 가상 윈도우 카드 위 세로 휠: 카드 내부 목록 상하 스크롤 (열 넘나드는 상태에서도 동작)
-  // -> 그 외 영역 세로 휠: 전체 보드 좌우 가로 스크롤로 전환
+  // [ID 4.1.3] Flow 휠 라우팅 (픽셀 누적기 + 노치 클램프로 1~2칸 정밀 스크롤)
   pane.addEventListener(
     "wheel",
     (e: WheelEvent) => {
@@ -133,8 +205,47 @@ function renderSinglePane(
           const card = tab.snapshot.cards.find((c) => c.path === cardPath);
           if (card) {
             e.preventDefault();
-            const step = e.deltaY > 0 ? Math.max(1, Math.round(e.deltaY / 36)) : Math.min(-1, Math.round(e.deltaY / 36));
-            scrollCardWindowInPlace(windowedCard, card, tab, pane.clientHeight || paneHeight, step, state, cb);
+            const activePaneHeight = pane.clientHeight || paneHeight;
+            let normDelta = e.deltaY;
+            if (e.deltaMode === 1) normDelta *= ROW_HEIGHT_PX;
+            else if (e.deltaMode === 2) normDelta *= activePaneHeight;
+
+            const winKey = cardWindowKey(tab.id, card.path);
+            const flatRows = flattenCardRows(state, card);
+            const limit = computeCardRowLimit(getCardSizeConfig(state, card.path), activePaneHeight);
+            const maxOffset = Math.max(0, flatRows.length - limit);
+            const curOffset = Math.max(0, Math.min(maxOffset, state.cardWindowOffsets.get(winKey) ?? 0));
+
+            let accum = (cardWheelAccum.get(winKey) ?? 0) + normDelta;
+            // 최상단·최하단 경계에서는 잔여 누적값을 즉시 0으로 비워 역방향 데드존 제거
+            if ((curOffset <= 0 && accum < 0) || (curOffset >= maxOffset && accum > 0)) {
+              accum = 0;
+            }
+
+            const prevTimer = cardWheelTimers.get(winKey);
+            if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+            cardWheelTimers.set(
+              winKey,
+              window.setTimeout(() => {
+                cardWheelAccum.delete(winKey);
+                cardWheelTimers.delete(winKey);
+              }, CARD_WHEEL_RESET_MS),
+            );
+
+            const rawSteps = Math.trunc(accum / CARD_WHEEL_STEP_PX);
+            if (rawSteps === 0) {
+              cardWheelAccum.set(winKey, accum);
+              return;
+            }
+
+            const clampedSteps = Math.max(
+              -CARD_WHEEL_MAX_ROWS_PER_EVENT,
+              Math.min(CARD_WHEEL_MAX_ROWS_PER_EVENT, rawSteps),
+            );
+            // 노치 클램프가 걸린 경우 잔여 누적분을 비워 다음 틱에서 밀리지 않게 제어
+            const nextAccum = clampedSteps === rawSteps ? accum - rawSteps * CARD_WHEEL_STEP_PX : 0;
+            cardWheelAccum.set(winKey, nextAccum);
+            scrollCardWindowInPlace(windowedCard, card, tab, activePaneHeight, clampedSteps, state, cb);
             return;
           }
         }
@@ -203,7 +314,8 @@ function rebuildColumnResizers(
 
   const colW = state.columnWidth;
   const pitch = colW + FLOW_COLUMN_GAP;
-  const totalWidth = Math.max(pane.scrollWidth, pane.clientWidth);
+  // [ID 4.1.5] 임시 우측 여백(.wfb-tail-slack)을 제외한 실제 카드 점유 폭으로만 열 리사이저 계산
+  const totalWidth = measureActualCardsRightEdge(pane);
   const colCount = Math.max(1, Math.min(40, Math.ceil((totalWidth - PANE_PADDING_LEFT) / pitch)));
 
   for (let col = 0; col < colCount; col++) {
@@ -306,6 +418,8 @@ function renderCard(
   const sizeCfg = getCardSizeConfig(state, card.path);
   const cardHl = state.highlights.get(card.path);
   const cardBold = state.boldItems.has(card.path);
+  const orderKey = getCardOrderKey(card);
+  const isRootMoved = card.isRootFiles && cardIndex > 0;
 
   const flatRows = isCollapsed ? [] : flattenCardRows(state, card);
   const limit = computeCardRowLimit(sizeCfg, paneHeight);
@@ -320,53 +434,109 @@ function renderCard(
   const section = document.createElement("article");
   section.className =
     `wfb-card${isFocused ? " is-focused" : ""}${card.isRootFiles ? " is-root-card" : ""}` +
-    `${isCollapsed ? " is-collapsed" : ""}${sizeCfg.locked ? " is-height-locked" : ""}`;
+    `${isRootMoved ? " is-root-moved" : ""}${isCollapsed ? " is-collapsed" : ""}` +
+    `${sizeCfg.locked ? " is-height-locked" : ""}`;
   section.dataset.cardPath = card.path;
+  section.dataset.orderKey = orderKey;
   section.dataset.cardName = card.name;
   section.dataset.cardIndex = String(cardIndex);
   section.dataset.isRootFiles = card.isRootFiles ? "1" : "0";
   section.dataset.windowed = isWindowed ? "true" : "false";
 
-  if (!card.isRootFiles) {
-    // [ID 6.1] 폴더 카드 자유 순서 드래그 앤 드롭 (헤더 드래그 -> 다른 카드 위 드롭)
-    section.addEventListener("dragover", (e) => {
-      if (!activeCardDrag || activeCardDrag.rootPath !== rootPath || activeCardDrag.cardPath === card.path) {
-        return;
-      }
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-      section.classList.add("is-drag-over-card");
-    });
-    section.addEventListener("dragleave", () => {
-      section.classList.remove("is-drag-over-card");
-    });
-    section.addEventListener("drop", (e) => {
-      section.classList.remove("is-drag-over-card");
-      if (!activeCardDrag || activeCardDrag.rootPath !== rootPath || activeCardDrag.cardPath === card.path) {
-        return;
-      }
-      e.preventDefault();
-      const fromPath = activeCardDrag.cardPath;
-      activeCardDrag = null;
-      cb.onReorderFolderCard(rootPath, fromPath, card.path);
-    });
+  // [ID 6.1 / 6.1.1] 모든 카드(직속 카드 포함)가 드래그 순서 변경 드롭 대상이 됨
+  section.addEventListener("dragover", (e) => {
+    if (!activeCardDrag || activeCardDrag.rootPath !== rootPath || activeCardDrag.orderKey === orderKey) {
+      return;
+    }
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    section.classList.add("is-drag-over-card");
+  });
+  section.addEventListener("dragleave", () => {
+    section.classList.remove("is-drag-over-card");
+  });
+  section.addEventListener("drop", (e) => {
+    section.classList.remove("is-drag-over-card");
+    if (!activeCardDrag || activeCardDrag.rootPath !== rootPath || activeCardDrag.orderKey === orderKey) {
+      return;
+    }
+    e.preventDefault();
+    const fromKey = activeCardDrag.orderKey;
+    activeCardDrag = null;
+    cb.onReorderFolderCard(rootPath, fromKey, orderKey);
+  });
 
-    const header = document.createElement("div");
-    header.className = `wfb-card-header${isHeaderFocused ? " is-focused" : ""}`;
-    header.dataset.cardPath = card.path;
-    header.draggable = true;
-    header.addEventListener("dragstart", (e) => {
-      activeCardDrag = { rootPath, cardPath: card.path };
+  const bindCardDragSource = (handleEl: HTMLElement) => {
+    handleEl.draggable = true;
+    handleEl.addEventListener("dragstart", (e) => {
+      activeCardDrag = { rootPath, orderKey };
       section.classList.add("is-dragging");
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", card.path);
+        e.dataTransfer.setData("text/plain", orderKey);
       }
     });
-    header.addEventListener("dragend", () => {
+    handleEl.addEventListener("dragend", () => {
       activeCardDrag = null;
       section.classList.remove("is-dragging");
     });
+  };
+
+  if (card.isRootFiles && !isRootMoved) {
+    // [ID 6.1.1] 0번 위치 직속 카드: 평소 무헤더 유지 + 상단 투명 호버 드래그 손잡이로 자유 이동
+    const hoverZone = document.createElement("div");
+    hoverZone.className = "wfb-root-hover-zone";
+
+    const grip = document.createElement("div");
+    grip.className = "wfb-root-hover-grip";
+    grip.title = "드래그 또는 Shift+←/→로 직속 파일 카드 순서 변경";
+    grip.appendChild(createIcon("grip-horizontal", 12));
+    bindCardDragSource(grip);
+    hoverZone.appendChild(grip);
+    section.appendChild(hoverZone);
+  } else if (card.isRootFiles && isRootMoved) {
+    // [ID 6.1.1] 0번 이외로 이동된 직속 카드: 타 폴더와 구분되도록 은은한 미니 헤더 표시
+    const header = document.createElement("div");
+    header.className = `wfb-card-header is-root-moved-header${isHeaderFocused ? " is-focused" : ""}`;
+    header.dataset.cardPath = card.path;
+    bindCardDragSource(header);
+    header.addEventListener("click", () => {
+      cb.onFocusCardItem(tab.id, card.path, null);
+      cb.onToggleCardCollapse(card.path);
+    });
+
+    header.appendChild(createIcon("grip-horizontal", 12, "wfb-root-header-grip"));
+    header.appendChild(createIcon(isCollapsed ? "chevron-right" : "chevron-down", 13, "wfb-chevron"));
+
+    const titleWrap = document.createElement("span");
+    titleWrap.className = "wfb-card-title is-root-moved-title";
+    titleWrap.textContent = card.name;
+    header.appendChild(titleWrap);
+
+    if (sizeCfg.locked) {
+      const lockBadge = createIcon("lock", 11, "wfb-card-lock-badge");
+      lockBadge.title = "높이 강제 고정 활성 (L 키로 토글)";
+      header.appendChild(lockBadge);
+    }
+
+    if (isWindowed) {
+      const winBadge = document.createElement("span");
+      winBadge.className = "wfb-card-window-badge";
+      winBadge.textContent = `${offset + 1}-${Math.min(flatRows.length, offset + limit)}/${flatRows.length}`;
+      header.appendChild(winBadge);
+    } else {
+      const count = document.createElement("span");
+      count.className = "wfb-card-count";
+      count.textContent = String(card.totalCount);
+      header.appendChild(count);
+    }
+
+    section.appendChild(header);
+  } else {
+    const header = document.createElement("div");
+    header.className = `wfb-card-header${isHeaderFocused ? " is-focused" : ""}`;
+    header.dataset.cardPath = card.path;
+    bindCardDragSource(header);
     header.addEventListener("click", () => {
       cb.onFocusCardItem(tab.id, card.path, null);
       cb.onToggleCardCollapse(card.path);
@@ -605,7 +775,7 @@ function createEntryRow(
   const hl = state.highlights.get(entry.path);
   const bold = state.boldItems.has(entry.path);
 
-  row.className = `wfb-row${entry.isDir ? " is-dir" : ""}${isItemFocused ? " is-focused" : ""}${pinned ? " is-pinned" : ""}`;
+  row.className = `wfb-row${entry.isDir ? " is-dir" : ""}${isItemFocused ? " is-focused" : ""}${pinned ? " is-pinned" : ""}${depth > 0 ? " has-tree-guides" : ""}`;
   row.dataset.cardPath = cardPath;
   row.dataset.parentPath = parentPath;
   row.dataset.itemPath = entry.path;
@@ -613,6 +783,14 @@ function createEntryRow(
   row.dataset.isDir = entry.isDir ? "1" : "0";
   row.style.paddingLeft = `${8 + depth * 14}px`;
   row.title = entry.name;
+
+  // [ID 4.1.4] 2단계 이상 하위 폴더 세로 계층선 오버레이 (호버·포커스 시 부드럽게 노출)
+  if (depth > 0) {
+    const guides = document.createElement("span");
+    guides.className = "wfb-row-guides";
+    guides.style.setProperty("--wfb-tree-depth", String(depth));
+    row.appendChild(guides);
+  }
 
   if (pinned) {
     row.draggable = true;

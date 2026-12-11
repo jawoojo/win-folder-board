@@ -59,6 +59,9 @@ export type FileSortMode = "modified" | "name";
 // [ID 6.1] 1회성 폴더 정렬 기준 (정렬 잠금 없음 -> 정렬 직후 자유 드래그 가능)
 export type FolderOneShotSort = "name-asc" | "name-desc" | "count-desc" | "modified-desc";
 
+// [ID 4.8] 테마 모드 (시스템 OS 추종 / 라이트 / 다크)
+export type ThemeMode = "system" | "light" | "dark";
+
 // [ID 7.1] state.json 영속 스키마 (완전 비파괴 로컬 메타데이터)
 export interface PersistedTabRecord {
   rootPath: string;
@@ -68,6 +71,9 @@ export interface PersistedTabRecord {
 
 export interface PersistedState {
   version: 1;
+  theme: ThemeMode;
+  showSubfolderGuides: boolean;
+  showCardBorders: boolean;
   columnWidth: number;
   sidebarOpen: boolean;
   showCompactDate: boolean;

@@ -4,17 +4,18 @@
   --bg-secondary: #f6f7f9;
   --bg-tabbar: #f2f3f5;
   --bg-sidebar: #f7f8fa;
-  --bg-card-subtle: #f8f9fb;
+  --bg-card-subtle: rgba(246, 247, 249, 0.72);
+  --bg-card-focus: #f3f4f6;
   --bg-hover: rgba(24, 24, 27, 0.055);
   --bg-active: rgba(24, 24, 27, 0.08);
   --bg-focused-row: rgba(24, 24, 27, 0.075);
 
   --border-subtle: rgba(24, 24, 27, 0.08);
+  --border-card-rest: rgba(24, 24, 27, 0.10);
   --border-faint: rgba(24, 24, 27, 0.06);
-  --border-guide: rgba(24, 24, 27, 0.09);
-  --border-focus-card: rgba(24, 24, 27, 0.24);
+  --border-guide: rgba(24, 24, 27, 0.14);
+  --border-focus-card: rgba(24, 24, 27, 0.28);
   --border-focus-row: rgba(24, 24, 27, 0.34);
-  --border-locked: rgba(24, 24, 27, 0.14);
 
   --text-normal: #1f2328;
   --text-row: #31363c;
@@ -23,6 +24,10 @@
   --icon-muted: #7b838d;
   --folder-accent: #4b7bb8;
   --interactive-accent: #4b7bb8;
+  --scrollbar-thumb-hover: rgba(24, 24, 27, 0.20);
+  --shadow-popover: 0 8px 24px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
+  --tab-hover-bg: rgba(255, 255, 255, 0.55);
+  --tab-secondary-bg: rgba(255, 255, 255, 0.72);
 
   /* [ID 6.2] 원본 플러그인(obsidian-plugin-styles.css) 7색 저채도 파스텔 형광펜 */
   --hl-gray: rgba(24, 24, 27, 0.11);
@@ -37,6 +42,46 @@
   --radius-s: 5px;
   --radius-m: 8px;
   --flow-col-width: 260px;
+}
+
+/* [ID 4.8] 옵시디언 다크 모드 토큰 (obsidian-plugin-styles.css .theme-dark 계승) */
+:root[data-theme="dark"] {
+  --bg-primary: #1e1e1e;
+  --bg-secondary: #26272b;
+  --bg-tabbar: #18181a;
+  --bg-sidebar: #1b1c1f;
+  --bg-card-subtle: rgba(38, 39, 43, 0.72);
+  --bg-card-focus: #2a2c31;
+  --bg-hover: rgba(255, 255, 255, 0.065);
+  --bg-active: rgba(255, 255, 255, 0.10);
+  --bg-focused-row: rgba(255, 255, 255, 0.09);
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-card-rest: rgba(255, 255, 255, 0.10);
+  --border-faint: rgba(255, 255, 255, 0.06);
+  --border-guide: rgba(255, 255, 255, 0.14);
+  --border-focus-card: rgba(255, 255, 255, 0.28);
+  --border-focus-row: rgba(255, 255, 255, 0.36);
+
+  --text-normal: #e6e7ea;
+  --text-row: #d1d4da;
+  --text-muted: #989fa9;
+  --text-faint: #6f7681;
+  --icon-muted: #8b939e;
+  --folder-accent: #7aa7e0;
+  --interactive-accent: #7aa7e0;
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.22);
+  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.48), 0 1px 4px rgba(0, 0, 0, 0.32);
+  --tab-hover-bg: rgba(255, 255, 255, 0.06);
+  --tab-secondary-bg: rgba(255, 255, 255, 0.08);
+
+  --hl-gray: rgba(255, 255, 255, 0.16);
+  --hl-yellow: rgba(234, 179, 8, 0.23);
+  --hl-green: rgba(34, 197, 94, 0.22);
+  --hl-blue: rgba(59, 130, 246, 0.25);
+  --hl-purple: rgba(168, 85, 247, 0.25);
+  --hl-pink: rgba(236, 72, 153, 0.23);
+  --hl-orange: rgba(249, 115, 22, 0.23);
 }
 
 * {
@@ -121,7 +166,7 @@ body.is-row-resizing {
 }
 
 .wfb-tab:hover {
-  background: rgba(255, 255, 255, 0.55);
+  background: var(--tab-hover-bg);
   color: var(--text-normal);
 }
 
@@ -135,7 +180,7 @@ body.is-row-resizing {
 }
 
 .wfb-tab.is-secondary {
-  background: rgba(255, 255, 255, 0.72);
+  background: var(--tab-secondary-bg);
   border-color: var(--border-focus-card);
 }
 
@@ -337,7 +382,7 @@ body.is-row-resizing {
   background: var(--bg-primary);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-m);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
+  box-shadow: var(--shadow-popover);
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -553,12 +598,21 @@ body.is-row-resizing {
   background: transparent;
 }
 
-.wfb-col-resizer:hover::after {
-  background: rgba(24, 24, 27, 0.22);
+/* [ID 4.1.5] 오른쪽 끝 폴더 접을 때 화면 점프 방어용 동적 투명 우측 여백 앵커 */
+.wfb-tail-slack {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
 }
 
-/* [ID 4.1] 평소 순수 미니멀 카드 + 다단 경계 연속 이어짐(break-inside: auto + slice) */
-/* -> reference-ui.jpg 톤: 비포커스 카드는 은은한 쿨그레이 표면, 포커스 카드만 중립 1px 선명 테두리 */
+.wfb-col-resizer:hover::after {
+  background: var(--border-focus-card);
+}
+
+/* [ID 4.1 / 4.1.6] 평소 순수 미니멀 다단 트리 + 카드 상시 테두리·배경 토글(.has-card-borders) */
+/* -> 높이 고정(.is-height-locked)은 외곽 테두리·배경을 건드리지 않아 포커스 카드와 시각 혼동 원천 차단 */
 .wfb-card {
   display: block;
   height: auto;
@@ -571,24 +625,102 @@ body.is-row-resizing {
   box-decoration-break: slice;
   border-radius: var(--radius-m);
   border: 1px solid transparent;
-  background: var(--bg-card-subtle);
-}
-
-.wfb-card.is-root-card {
   background: transparent;
 }
 
-/* [ID 4.1.2] 높이 강제 고정 카드 */
-.wfb-card.is-height-locked {
-  background: var(--bg-card-subtle);
-  border-color: var(--border-locked);
+.wfb-card.is-root-card {
+  position: relative;
+  background: transparent;
 }
 
-/* [ID 4.1] 포커스 카드: 원색 파랑 금지 -> reference-ui.jpg의 중립 무채색 테두리 + 순백/연회색 톤 */
-.wfb-card.is-focused {
-  background: var(--bg-primary);
+/* 토글 꺼짐(미니멀 모드): 포커스된 카드에만 은은한 배경·테두리 표시 */
+.wfb-card:not(.is-root-card).is-focused,
+.wfb-card.is-root-card.is-root-moved.is-focused {
+  background: var(--bg-card-subtle);
+  border-color: var(--border-card-rest);
+}
+
+/* [ID 4.1.6] 카드 상시 테두리·배경 토글 켜짐(obsidian-plugin-styles.css [ID 6.7.35] 계승) */
+/* -> 비선택 카드도 은은한 배경·테두리 유지, 포커스 카드는 한 단계 더 선명하게 강조 */
+.wfb-shell.has-card-borders .wfb-card:not(.is-root-card),
+.wfb-shell.has-card-borders .wfb-card.is-root-card.is-root-moved {
+  background: var(--bg-card-subtle);
+  border-color: var(--border-card-rest);
+}
+
+.wfb-shell.has-card-borders .wfb-card:not(.is-root-card).is-focused,
+.wfb-shell.has-card-borders .wfb-card.is-root-card.is-root-moved.is-focused {
+  background: var(--bg-card-focus);
   border-color: var(--border-focus-card);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+/* [ID 6.1.1] 직속 파일 카드 C안 하이브리드: 0번 위치 호버 드래그 손잡이 + 이동 시 은은한 미니 헤더 */
+.wfb-root-hover-zone {
+  position: absolute;
+  top: -10px;
+  left: 0;
+  right: 0;
+  height: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 6;
+}
+
+.wfb-root-hover-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 15px;
+  padding: 0 7px;
+  border-radius: 99px;
+  border: 1px solid var(--border-focus-card);
+  background: var(--bg-primary);
+  color: var(--text-faint);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  cursor: grab;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.94);
+  transition: opacity 130ms ease, transform 130ms ease, color 110ms ease;
+}
+
+.wfb-root-hover-zone:hover > .wfb-root-hover-grip,
+.wfb-card.is-root-card.is-focused > .wfb-root-hover-zone > .wfb-root-hover-grip {
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1);
+}
+
+.wfb-root-hover-grip:hover {
+  color: var(--text-normal);
+}
+
+.wfb-root-hover-grip:active {
+  cursor: grabbing;
+}
+
+.wfb-card-header.is-root-moved-header {
+  cursor: grab;
+}
+
+.wfb-card-header.is-root-moved-header:active {
+  cursor: grabbing;
+}
+
+.wfb-root-header-grip {
+  color: var(--text-faint);
+  opacity: 0.65;
+}
+
+.wfb-card-header.is-root-moved-header:hover .wfb-root-header-grip {
+  opacity: 1;
+  color: var(--text-normal);
+}
+
+.wfb-card-title.is-root-moved-title {
+  color: var(--text-muted);
+  font-weight: 500;
 }
 
 .wfb-card.is-dragging,
@@ -690,26 +822,53 @@ body.is-row-resizing {
   color: var(--text-normal);
 }
 
-/* [ID 4.1] Flow 카드 본문 -> overflow: visible 유지로 다단 분할(break-inside: auto) 보존 */
+/* [ID 4.1.4] 1단계 폴더 포함 세로선: 카드 테두리가 없을 때만 노출, 포커스/상시테두리 시 외곽 테두리가 범위를 보여주므로 숨김 */
 .wfb-card-body {
   margin-top: 2px;
   margin-left: 11px;
-  padding-left: 6px;
+  padding-left: 7px;
   padding-right: 2px;
   border-left: 1px solid var(--border-guide);
   overflow: visible;
+  transition: border-left-color 140ms ease;
 }
 
 .wfb-card.is-focused .wfb-card-body,
 .wfb-card.is-root-card .wfb-card-body,
-.wfb-card.is-height-locked .wfb-card-body {
+.wfb-shell.has-card-borders .wfb-card:not(.is-root-card) .wfb-card-body {
   border-left-color: transparent;
 }
 
-.wfb-card.is-root-card .wfb-card-body,
-.wfb-card.is-height-locked .wfb-card-body {
+.wfb-card.is-root-card .wfb-card-body {
   margin-left: 0;
   padding-left: 2px;
+}
+
+/* [ID 4.1.4] 2단계 이상 하위 폴더 세로 계층선 (obsidian-plugin-styles.css [ID 6.7.31] 계승) */
+/* -> .has-subfolder-guides 켜짐 시 카드 호버·포커스 상태에서만 부드럽게 노출해 평소 깔끔함 유지 */
+.wfb-row.has-tree-guides {
+  position: relative;
+}
+
+.wfb-row-guides {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 13px;
+  width: calc(var(--wfb-tree-depth, 1) * 14px);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 140ms ease;
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--border-guide) 0 1px,
+    transparent 1px 14px
+  );
+}
+
+.wfb-shell.has-subfolder-guides .wfb-card:hover .wfb-row-guides,
+.wfb-shell.has-subfolder-guides .wfb-card.is-focused .wfb-row-guides {
+  opacity: 1;
 }
 
 /* [ID 4.1.2] 높이 강제 고정용 투명 25px 스페이서 */
@@ -910,7 +1069,7 @@ body.is-row-resizing {
   background: var(--bg-primary);
   border: 1px solid var(--border-subtle);
   border-radius: 9px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
+  box-shadow: var(--shadow-popover);
 }
 
 .wfb-hl-swatch {
@@ -1037,5 +1196,5 @@ body.is-row-resizing {
 }
 
 *:hover::-webkit-scrollbar-thumb {
-  background: rgba(24, 24, 27, 0.18);
+  background: var(--scrollbar-thumb-hover);
 }

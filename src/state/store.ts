@@ -7,6 +7,7 @@ import type {
   HighlightColor,
   QuickPlace,
   TabState,
+  ThemeMode,
 } from "../types";
 
 // [ID 4.1.1] Flow 열 너비 기본값 및 허용 범위 (픽셀 단위 자유 드래그 조절)
@@ -14,6 +15,12 @@ export const DEFAULT_COLUMN_WIDTH = 260;
 export const MIN_COLUMN_WIDTH = 180;
 export const MAX_COLUMN_WIDTH = 520;
 export const ROW_HEIGHT_PX = 25;
+// [ID 6.1.1] 직속 파일 카드 자유 순서 배치용 가상 키 (실제 폴더 경로와 충돌 방지 + GC 보호 대상)
+export const ROOT_FILES_ORDER_KEY = "__ROOT_FILES__";
+
+export function getCardOrderKey(card: FolderCard): string {
+  return card.isRootFiles ? ROOT_FILES_ORDER_KEY : card.path;
+}
 
 // [ID 6.2] 7색 파스텔 형광펜 팔레트 정의 (단축키 1~7 매핑)
 export const HIGHLIGHT_PALETTE: Array<{
@@ -56,6 +63,12 @@ export interface AppState {
   pinnedTabOpensNewTab: boolean;
   // [ID 4.6] Flow 카드 내 5글자 압축 날짜 표시 토글
   showCompactDate: boolean;
+  // [ID 4.8] 테마 모드 (시스템 / 라이트 / 다크)
+  theme: ThemeMode;
+  // [ID 4.1.4] 2단계 이상 하위 폴더 세로 계층선 표시 토글 (호버·포커스 카드에서 부드럽게 노출)
+  showSubfolderGuides: boolean;
+  // [ID 4.1.6] Flow 카드 상시 테두리·배경 표시 토글 (기본 켜짐 -> 비포커스 카드도 은은한 배경·테두리 유지)
+  showCardBorders: boolean;
   // [ID 6.1] 파일 기본 정렬 모드 (기본값: 최근 수정순)
   fileSortMode: FileSortMode;
   // [ID 4.1.1] Flow 열 너비(px)
@@ -115,6 +128,9 @@ export function createInitialState(): AppState {
     sidebarOpen: true,
     pinnedTabOpensNewTab: true,
     showCompactDate: false,
+    theme: "system",
+    showSubfolderGuides: true,
+    showCardBorders: true,
     fileSortMode: "modified",
     columnWidth: DEFAULT_COLUMN_WIDTH,
     folderOrder: new Map(),
@@ -149,26 +165,37 @@ export function getCardSizeConfig(state: AppState, cardPath: string): CardSizeCo
   return state.cardSizes.get(cardPath) ?? { preset: "m", locked: false };
 }
 
-// [ID 6.1] 루트별 저장된 자유 순서를 카드 배열에 적용 (루트 직속 파일 카드는 항상 맨 앞 유지)
+// [ID 6.1 / 6.1.1] 루트별 저장된 자유 순서를 전체 카드(직속 카드 포함)에 적용
+// -> 직속 카드가 순서 목록에 명시되지 않았으면 기본 맨 앞(0번), 사용자가 이동했다면 지정 위치에 배치
 export function getOrderedCards(state: AppState, rootPath: string, cards: FolderCard[]): FolderCard[] {
-  const rootFilesCard = cards.find((c) => c.isRootFiles);
-  const folderCards = cards.filter((c) => !c.isRootFiles);
   const savedOrder = state.folderOrder.get(rootPath);
-
-  if (savedOrder && savedOrder.length > 0) {
-    const rank = new Map<string, number>();
-    savedOrder.forEach((p, idx) => rank.set(p, idx));
-    folderCards.sort((a, b) => {
-      const ra = rank.get(a.path);
-      const rb = rank.get(b.path);
-      if (ra !== undefined && rb !== undefined) return ra - rb;
-      if (ra !== undefined) return -1;
-      if (rb !== undefined) return 1;
-      return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
-    });
+  if (!savedOrder || savedOrder.length === 0) {
+    const rootCard = cards.find((c) => c.isRootFiles);
+    const folders = cards.filter((c) => !c.isRootFiles);
+    return rootCard ? [rootCard, ...folders] : folders;
   }
 
-  return rootFilesCard ? [rootFilesCard, ...folderCards] : folderCards;
+  const rank = new Map<string, number>();
+  savedOrder.forEach((key, idx) => rank.set(key, idx));
+  const hasRootInOrder = rank.has(ROOT_FILES_ORDER_KEY);
+
+  const copy = [...cards];
+  copy.sort((a, b) => {
+    const ka = getCardOrderKey(a);
+    const kb = getCardOrderKey(b);
+    const ra = rank.get(ka);
+    const rb = rank.get(kb);
+
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    if (!hasRootInOrder) {
+      if (a.isRootFiles) return -1;
+      if (b.isRootFiles) return 1;
+    }
+    if (ra !== undefined) return -1;
+    if (rb !== undefined) return 1;
+    return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+  });
+  return copy;
 }
 
 // [ID 6.1] 카드/폴더 내 항목 정렬 -> 상단 핀 고정 항목을 고정 순서(1->2->3)대로 맨 위에 배치 후 나머지는 선택 정렬
