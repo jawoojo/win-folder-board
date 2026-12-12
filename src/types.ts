@@ -124,6 +124,12 @@ export interface NativeIconRequest {
   isCloudPlaceholder: boolean;
 }
 
+// [ID 2.6] OS 시스템 클립보드 파일 목록 DTO (Windows CF_HDROP + Preferred DropEffect)
+export interface ClipboardFilesPayload {
+  mode: "copy" | "cut";
+  paths: string[];
+}
+
 // [ID 5.1] 브라우저형 탭 상태 모델 (탭별 독립 뒤로/앞으로 히스토리 포함)
 export interface TabState {
   id: string;

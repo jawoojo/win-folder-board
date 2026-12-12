@@ -1,10 +1,12 @@
 import "./styles/main.css";
 
 import {
+  clearClipboardFiles,
   copyEntries,
   createNewFile,
   createNewFolder,
   getBasecampInfo,
+  getClipboardFiles,
   loadBoardSnapshot,
   moveEntries,
   onFsChanged,
@@ -14,6 +16,7 @@ import {
   renameEntry,
   resolveNavigationPath,
   revealItem,
+  setClipboardFiles,
   trashEntries,
   watchDirectories,
 } from "./services/ipc";
@@ -431,13 +434,48 @@ async function performTrashPaths(paths: string[]): Promise<void> {
   }
 }
 
+// [ID 2.6 / 6.6] 앱 내부 시각 상태 + Windows OS 시스템 클립보드(CF_HDROP) 동시 기록
+function performCopyOrCut(mode: "copy" | "cut", paths: string[]): void {
+  if (paths.length === 0) return;
+  state.clipboard = { mode, paths };
+  void setClipboardFiles(paths, mode === "cut").catch((err) => {
+    showToast(String(err));
+  });
+  showToast(
+    mode === "cut"
+      ? `${paths.length}개 항목 잘라냄 (Ctrl+V로 이동)`
+      : `${paths.length}개 항목 복사됨 (Ctrl+V로 붙여넣기)`,
+  );
+  renderAll();
+}
+
+// [ID 2.6 / 6.6] OS 시스템 클립보드 우선 읽기 -> 탐색기·메신저에서 복사한 파일도 보드에 Ctrl+V 붙여넣기
 async function performPasteInto(destDir: string): Promise<void> {
-  if (!state.clipboard || state.clipboard.paths.length === 0) return;
-  const { mode, paths } = state.clipboard;
+  let payload: { mode: "copy" | "cut"; paths: string[] } | null = null;
+  try {
+    const osClip = await getClipboardFiles();
+    if (osClip && osClip.paths.length > 0) {
+      payload = osClip;
+    }
+  } catch {
+    // OS 클립보드 일시 점유 시 앱 내부 클립보드로 폴백
+  }
+
+  if (!payload && state.clipboard && state.clipboard.paths.length > 0) {
+    payload = state.clipboard;
+  }
+
+  if (!payload || payload.paths.length === 0) {
+    showToast("붙여넣을 파일이 클립보드에 없습니다");
+    return;
+  }
+
+  const { mode, paths } = payload;
   try {
     if (mode === "cut") {
       state.clipboard = null;
       await performMoveItems(paths, destDir);
+      await clearClipboardFiles().catch(() => {});
     } else {
       const created = await copyEntries(paths, destDir);
       showToast(`${created.length}개 항목 붙여넣기 완료`);
@@ -774,7 +812,9 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
   }
 
   const active = getActiveTab(state);
-  const hasClipboard = Boolean(state.clipboard && state.clipboard.paths.length > 0);
+  const canShowPaste =
+    state.basecamp?.platform === "windows" ||
+    Boolean(state.clipboard && state.clipboard.paths.length > 0);
   const items: ContextMenuItem[] = [];
 
   if (target.kind === "row" && target.entry) {
@@ -823,23 +863,15 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
       label: actionPaths.length > 1 ? `복사 (${actionPaths.length}개)` : "복사",
       shortcut: "Ctrl+C",
       icon: "copy",
-      onSelect: () => {
-        state.clipboard = { mode: "copy", paths: actionPaths };
-        showToast(`${actionPaths.length}개 항목 복사됨`);
-        renderAll();
-      },
+      onSelect: () => performCopyOrCut("copy", actionPaths),
     });
     items.push({
       label: actionPaths.length > 1 ? `잘라내기 (${actionPaths.length}개)` : "잘라내기",
       shortcut: "Ctrl+X",
       icon: "scissors",
-      onSelect: () => {
-        state.clipboard = { mode: "cut", paths: actionPaths };
-        showToast(`${actionPaths.length}개 항목 잘라냄`);
-        renderAll();
-      },
+      onSelect: () => performCopyOrCut("cut", actionPaths),
     });
-    if (hasClipboard) {
+    if (canShowPaste) {
       items.push({
         label: "붙여넣기",
         shortcut: "Ctrl+V",
@@ -949,7 +981,7 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
       onSelect: () => promptNewFolderIn(destDir),
     });
 
-    if (hasClipboard) {
+    if (canShowPaste) {
       items.push({
         label: "붙여넣기",
         shortcut: "Ctrl+V",
@@ -2065,6 +2097,7 @@ async function bootstrap(): Promise<void> {
       }
       if (state.clipboard?.mode === "cut") {
         state.clipboard = null;
+        void clearClipboardFiles().catch(() => {});
         changed = true;
       }
       if (changed) renderAll();
@@ -2072,19 +2105,17 @@ async function bootstrap(): Promise<void> {
     },
     onCopySelected: () => {
       const active = getActiveTab(state);
-      const paths = resolveActionPaths(active?.focusedItemPath ?? null);
-      if (paths.length === 0) return;
-      state.clipboard = { mode: "copy", paths };
-      showToast(`${paths.length}개 항목 복사됨 (Ctrl+V로 붙여넣기)`);
-      renderAll();
+      const cardObj = active?.snapshot?.cards.find((c) => c.path === active.focusedCardPath);
+      const fallback = active?.focusedItemPath ?? (cardObj && !cardObj.isRootFiles ? cardObj.path : null);
+      const paths = resolveActionPaths(fallback);
+      performCopyOrCut("copy", paths);
     },
     onCutSelected: () => {
       const active = getActiveTab(state);
-      const paths = resolveActionPaths(active?.focusedItemPath ?? null);
-      if (paths.length === 0) return;
-      state.clipboard = { mode: "cut", paths };
-      showToast(`${paths.length}개 항목 잘라냄 (Ctrl+V로 이동)`);
-      renderAll();
+      const cardObj = active?.snapshot?.cards.find((c) => c.path === active.focusedCardPath);
+      const fallback = active?.focusedItemPath ?? (cardObj && !cardObj.isRootFiles ? cardObj.path : null);
+      const paths = resolveActionPaths(fallback);
+      performCopyOrCut("cut", paths);
     },
     onPasteToFocused: () => {
       const dest = resolveFocusedTargetDir();

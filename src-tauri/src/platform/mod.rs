@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::models::{NativeIconRequest, QuickPlace};
+use crate::models::{ClipboardFilesPayload, NativeIconRequest, QuickPlace};
 
 #[cfg(target_os = "windows")]
 mod windows;
@@ -36,6 +36,21 @@ pub trait PlatformAdapter {
         _requests: &[NativeIconRequest],
     ) -> HashMap<String, String> {
         HashMap::new()
+    }
+
+    // [ID 2.6] OS 시스템 클립보드 파일 복사·잘라내기 (Windows: CF_HDROP + Preferred DropEffect)
+    fn set_clipboard_files(&self, _paths: &[String], _is_cut: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    // [ID 2.6] OS 시스템 클립보드 파일 읽기 (탐색기·메신저에서 복사한 파일을 보드로 붙여넣기)
+    fn get_clipboard_files(&self) -> Result<Option<ClipboardFilesPayload>, String> {
+        Ok(None)
+    }
+
+    // [ID 2.6] 잘라내기 붙여넣기 완료 후 시스템 클립보드 비우기
+    fn clear_clipboard_files(&self) -> Result<(), String> {
+        Ok(())
     }
 
     // [ID 2.3] (Phase 1 구현 예정) 외부 앱 네이티브 드래그 아웃 (Windows: OLE DoDragDrop + CF_HDROP)

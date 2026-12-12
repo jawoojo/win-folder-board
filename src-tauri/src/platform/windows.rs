@@ -8,7 +8,7 @@ use std::sync::{OnceLock, RwLock};
 
 use base64::Engine as _;
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{BOOL, GlobalFree, HANDLE, HGLOBAL, HWND, POINT};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HBITMAP, HDC, ReleaseDC,
@@ -17,12 +17,21 @@ use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+    SetClipboardData,
+};
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock,
+};
+use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_MOVE};
 use windows::Win32::UI::Shell::{
-    SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
+    DROPFILES, DragQueryFileW, HDROP, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
+    SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
-use crate::models::{NativeIconRequest, QuickPlace};
+use crate::models::{ClipboardFilesPayload, NativeIconRequest, QuickPlace};
 use crate::platform::PlatformAdapter;
 
 // [ID 2.4] Windows 클라우드 플레이스홀더 파일 속성 비트마스크
@@ -97,6 +106,183 @@ impl Drop for ScreenDcGuard {
             }
         }
     }
+}
+
+// [ID 2.6] Win32 클립보드 RAII 가드 + 타 프로세스 점유 시 5회 짧은 재시도
+struct ClipboardGuard;
+impl ClipboardGuard {
+    fn open() -> Result<Self, String> {
+        for attempt in 0..5 {
+            if unsafe { OpenClipboard(HWND::default()) }.is_ok() {
+                return Ok(Self);
+            }
+            if attempt < 4 {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+        }
+        Err("Windows 클립보드를 열 수 없습니다 (다른 앱이 사용 중).".into())
+    }
+}
+impl Drop for ClipboardGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseClipboard();
+        }
+    }
+}
+
+fn preferred_drop_effect_format() -> u32 {
+    static FMT: OnceLock<u32> = OnceLock::new();
+    *FMT.get_or_init(|| {
+        let wide = to_wide_null("Preferred DropEffect");
+        unsafe { RegisterClipboardFormatW(PCWSTR(wide.as_ptr())) }
+    })
+}
+
+// [ID 2.6] CF_HDROP + Preferred DropEffect 쓰기 -> 탐색기·카톡·소통메신저 Ctrl+V 100% 호환
+fn write_clipboard_hdrop(paths: &[String], is_cut: bool) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+
+    let mut wide_list: Vec<u16> = Vec::new();
+    for p in paths {
+        if p.is_empty() {
+            continue;
+        }
+        wide_list.extend(OsStr::new(p).encode_wide());
+        wide_list.push(0);
+    }
+    if wide_list.is_empty() {
+        return Ok(());
+    }
+    wide_list.push(0); // 이중 NULL 종료
+
+    let header_size = std::mem::size_of::<DROPFILES>();
+    let total_bytes = header_size + wide_list.len() * std::mem::size_of::<u16>();
+
+    let _clip = ClipboardGuard::open()?;
+    unsafe {
+        EmptyClipboard().map_err(|e| format!("클립보드 초기화 실패: {e}"))?;
+
+        let hdrop_mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total_bytes)
+            .map_err(|e| format!("클립보드 메모리 할당 실패: {e}"))?;
+        let ptr = GlobalLock(hdrop_mem) as *mut u8;
+        if ptr.is_null() {
+            let _ = GlobalFree(hdrop_mem);
+            return Err("클립보드 메모리 잠금 실패".into());
+        }
+
+        let header = DROPFILES {
+            pFiles: header_size as u32,
+            pt: POINT { x: 0, y: 0 },
+            fNC: BOOL(0),
+            fWide: BOOL(1),
+        };
+        std::ptr::copy_nonoverlapping(&header as *const DROPFILES as *const u8, ptr, header_size);
+        std::ptr::copy_nonoverlapping(
+            wide_list.as_ptr() as *const u8,
+            ptr.add(header_size),
+            wide_list.len() * std::mem::size_of::<u16>(),
+        );
+        let _ = GlobalUnlock(hdrop_mem);
+
+        if let Err(e) = SetClipboardData(CF_HDROP.0 as u32, HANDLE(hdrop_mem.0)) {
+            let _ = GlobalFree(hdrop_mem);
+            return Err(format!("CF_HDROP 클립보드 기록 실패: {e}"));
+        }
+
+        // Preferred DropEffect(COPY=1 / MOVE=2) 설정 -> 탐색기 잘라내기 이동 및 복사 구분
+        let drop_fmt = preferred_drop_effect_format();
+        if drop_fmt != 0 {
+            if let Ok(heffect_mem) =
+                GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, std::mem::size_of::<u32>())
+            {
+                let eptr = GlobalLock(heffect_mem) as *mut u32;
+                if !eptr.is_null() {
+                    *eptr = if is_cut {
+                        DROPEFFECT_MOVE.0
+                    } else {
+                        DROPEFFECT_COPY.0
+                    };
+                    let _ = GlobalUnlock(heffect_mem);
+                    if SetClipboardData(drop_fmt, HANDLE(heffect_mem.0)).is_err() {
+                        let _ = GlobalFree(heffect_mem);
+                    }
+                } else {
+                    let _ = GlobalFree(heffect_mem);
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+// [ID 2.6] CF_HDROP + Preferred DropEffect 읽기 -> 탐색기/외부 앱에서 복사·잘라낸 파일 보드에 붙여넣기
+fn read_clipboard_hdrop() -> Result<Option<ClipboardFilesPayload>, String> {
+    let _clip = ClipboardGuard::open()?;
+    unsafe {
+        let Ok(handle) = GetClipboardData(CF_HDROP.0 as u32) else {
+            return Ok(None);
+        };
+        if handle.is_invalid() {
+            return Ok(None);
+        }
+
+        let hdrop = HDROP(handle.0);
+        let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
+        if count == 0 {
+            return Ok(None);
+        }
+
+        let mut paths = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let len = DragQueryFileW(hdrop, i, None);
+            if len == 0 {
+                continue;
+            }
+            let mut buf = vec![0u16; (len as usize) + 1];
+            let copied = DragQueryFileW(hdrop, i, Some(&mut buf));
+            if copied > 0 {
+                paths.push(String::from_utf16_lossy(&buf[..copied as usize]));
+            }
+        }
+
+        if paths.is_empty() {
+            return Ok(None);
+        }
+
+        let mut is_cut = false;
+        let drop_fmt = preferred_drop_effect_format();
+        if drop_fmt != 0 {
+            if let Ok(ehandle) = GetClipboardData(drop_fmt) {
+                if !ehandle.is_invalid() {
+                    let hmem = HGLOBAL(ehandle.0);
+                    let ptr = GlobalLock(hmem) as *const u32;
+                    if !ptr.is_null() {
+                        let effect = *ptr;
+                        is_cut = (effect & DROPEFFECT_MOVE.0) != 0
+                            && (effect & DROPEFFECT_COPY.0) == 0;
+                        let _ = GlobalUnlock(hmem);
+                    }
+                }
+            }
+        }
+
+        Ok(Some(ClipboardFilesPayload {
+            mode: if is_cut { "cut".into() } else { "copy".into() },
+            paths,
+        }))
+    }
+}
+
+fn clear_clipboard_hdrop() -> Result<(), String> {
+    let _clip = ClipboardGuard::open()?;
+    unsafe {
+        EmptyClipboard().map_err(|e| format!("클립보드 비우기 실패: {e}"))?;
+    }
+    Ok(())
 }
 
 // [ID 2.2] Win32 HICON -> 32x32 RGBA PNG Data URL 변환 (구형 알파=0 아이콘은 hbmMask로 투명도 복원)
@@ -370,6 +556,18 @@ impl PlatformAdapter for WindowsAdapter {
         }
 
         result
+    }
+
+    fn set_clipboard_files(&self, paths: &[String], is_cut: bool) -> Result<(), String> {
+        write_clipboard_hdrop(paths, is_cut)
+    }
+
+    fn get_clipboard_files(&self) -> Result<Option<ClipboardFilesPayload>, String> {
+        read_clipboard_hdrop()
+    }
+
+    fn clear_clipboard_files(&self) -> Result<(), String> {
+        clear_clipboard_hdrop()
     }
 
     fn on_hide_to_tray(&self) {

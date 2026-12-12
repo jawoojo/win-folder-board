@@ -7,8 +7,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::fs_ops;
 use crate::models::{
-    BasecampInfo, BoardSnapshot, FolderCard, FsEntry, NativeIconRequest, PathRemap, QuickPlace,
-    ResolvedNavigationPath, SearchHit,
+    BasecampInfo, BoardSnapshot, ClipboardFilesPayload, FolderCard, FsEntry, NativeIconRequest,
+    PathRemap, QuickPlace, ResolvedNavigationPath, SearchHit,
 };
 use crate::platform;
 use crate::search::SearchIndexState;
@@ -289,6 +289,24 @@ pub async fn get_native_icons_batch(
     tauri::async_runtime::spawn_blocking(move || platform::current().get_native_icons_batch(&requests))
         .await
         .map_err(|e| format!("네이티브 아이콘 조회 실패: {e}"))
+}
+
+// [ID 2.6] OS 시스템 클립보드 파일 복사·잘라내기 (Windows CF_HDROP + Preferred DropEffect)
+#[tauri::command]
+pub fn set_clipboard_files(paths: Vec<String>, is_cut: bool) -> Result<(), String> {
+    platform::current().set_clipboard_files(&paths, is_cut)
+}
+
+// [ID 2.6] OS 시스템 클립보드 파일 목록 읽기 (외부 탐색기/메신저 복사 파일 붙여넣기 지원)
+#[tauri::command]
+pub fn get_clipboard_files() -> Result<Option<ClipboardFilesPayload>, String> {
+    platform::current().get_clipboard_files()
+}
+
+// [ID 2.6] 잘라내기 붙여넣기 완료 후 시스템 클립보드 정리
+#[tauri::command]
+pub fn clear_clipboard_files() -> Result<(), String> {
+    platform::current().clear_clipboard_files()
 }
 
 // [ID 3.6] Windows 탐색기 동일 동작: 기본 연결 프로그램으로 즉시 실행

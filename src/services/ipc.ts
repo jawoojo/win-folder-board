@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   BasecampInfo,
   BoardSnapshot,
+  ClipboardFilesPayload,
   FsEntry,
   NativeIconRequest,
   PathRemap,
@@ -91,6 +92,24 @@ export async function getNativeIconsBatch(
 ): Promise<Record<string, string>> {
   if (!isTauriRuntime() || requests.length === 0) return {};
   return invoke<Record<string, string>>("get_native_icons_batch", { requests });
+}
+
+// [ID 2.6] OS 시스템 클립보드 파일 복사·잘라내기 (Windows CF_HDROP + Preferred DropEffect)
+export async function setClipboardFiles(paths: string[], isCut: boolean): Promise<void> {
+  if (!isTauriRuntime() || paths.length === 0) return;
+  await invoke("set_clipboard_files", { paths, isCut });
+}
+
+// [ID 2.6] OS 시스템 클립보드 파일 목록 읽기 (외부 탐색기·메신저 복사 파일 붙여넣기)
+export async function getClipboardFiles(): Promise<ClipboardFilesPayload | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ClipboardFilesPayload | null>("get_clipboard_files");
+}
+
+// [ID 2.6] 잘라내기 완료/취소 후 시스템 클립보드 비우기
+export async function clearClipboardFiles(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("clear_clipboard_files");
 }
 
 export async function openItem(path: string): Promise<void> {

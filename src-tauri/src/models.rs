@@ -95,3 +95,11 @@ pub struct NativeIconRequest {
     pub extension: Option<String>,
     pub is_cloud_placeholder: bool,
 }
+
+// [ID 2.6] OS 시스템 클립보드 파일 목록 DTO (Windows CF_HDROP + Preferred DropEffect 연동)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardFilesPayload {
+    pub mode: String, // "copy" | "cut"
+    pub paths: Vec<String>,
+}
