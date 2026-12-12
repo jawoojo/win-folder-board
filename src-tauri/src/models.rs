@@ -84,3 +84,14 @@ pub struct ResolvedNavigationPath {
     pub dir_path: String,
     pub focus_item_path: Option<String>,
 }
+
+// [ID 2.2] 네이티브 셸 아이콘 배치 조회 요청 DTO
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeIconRequest {
+    pub cache_key: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub extension: Option<String>,
+    pub is_cloud_placeholder: bool,
+}

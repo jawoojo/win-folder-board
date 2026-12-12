@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -6,7 +7,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::fs_ops;
 use crate::models::{
-    BasecampInfo, BoardSnapshot, FolderCard, FsEntry, PathRemap, QuickPlace,
+    BasecampInfo, BoardSnapshot, FolderCard, FsEntry, NativeIconRequest, PathRemap, QuickPlace,
     ResolvedNavigationPath, SearchHit,
 };
 use crate::platform;
@@ -275,6 +276,19 @@ pub fn resolve_navigation_path(raw_path: String) -> Result<ResolvedNavigationPat
     } else {
         Err(format!("유효한 폴더 경로가 아닙니다: {trimmed}"))
     }
+}
+
+// [ID 2.2] Windows SHGetFileInfoW 네이티브 셸 아이콘 배치 조회 (블로킹 방지를 위해 백그라운드 스레드 실행)
+#[tauri::command]
+pub async fn get_native_icons_batch(
+    requests: Vec<NativeIconRequest>,
+) -> Result<HashMap<String, String>, String> {
+    if requests.is_empty() {
+        return Ok(HashMap::new());
+    }
+    tauri::async_runtime::spawn_blocking(move || platform::current().get_native_icons_batch(&requests))
+        .await
+        .map_err(|e| format!("네이티브 아이콘 조회 실패: {e}"))
 }
 
 // [ID 3.6] Windows 탐색기 동일 동작: 기본 연결 프로그램으로 즉시 실행

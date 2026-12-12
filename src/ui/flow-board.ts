@@ -18,7 +18,8 @@ import {
 } from "../state/store";
 import type { CardSizeConfig, CardSizePreset, FolderCard, FsEntry, TabState } from "../types";
 import { formatCompactDate } from "./format";
-import { createIcon, getEntryIconName } from "./icons";
+import { createIcon } from "./icons";
+import { createNativeEntryIcon } from "./native-icons";
 
 const FLOW_COLUMN_GAP = 12;
 const PANE_PADDING_LEFT = 14;
@@ -918,7 +919,15 @@ function renderCard(
     });
 
     header.appendChild(createIcon(isCollapsed ? "chevron-right" : "chevron-down", 13, "wfb-chevron"));
-    header.appendChild(createIcon("folder", 14, "wfb-card-folder-icon"));
+    header.appendChild(
+      createNativeEntryIcon({
+        path: card.path,
+        isDir: true,
+        extension: null,
+        size: 15,
+        className: "wfb-card-folder-icon",
+      }),
+    );
 
     if (isRenamingCard) {
       header.appendChild(createInlineRenameInput(card.path, card.name, true, cb));
@@ -1231,7 +1240,16 @@ function createEntryRow(
     row.appendChild(createIcon(isExpanded ? "chevron-down" : "chevron-right", 12, "wfb-row-chevron"));
   }
 
-  row.appendChild(createIcon(getEntryIconName(entry.isDir, entry.extension), 14, "wfb-row-icon"));
+  row.appendChild(
+    createNativeEntryIcon({
+      path: entry.path,
+      isDir: entry.isDir,
+      extension: entry.extension,
+      isCloudPlaceholder: entry.isCloudPlaceholder,
+      size: 15,
+      className: "wfb-row-icon",
+    }),
+  );
 
   if (isRenaming) {
     row.appendChild(createInlineRenameInput(entry.path, entry.name, entry.isDir, cb));

@@ -109,6 +109,7 @@ pub fn run() {
             commands::load_board_snapshot,
             commands::read_folder_children,
             commands::resolve_navigation_path,
+            commands::get_native_icons_batch,
             commands::open_item,
             commands::reveal_item,
             commands::open_recycle_bin,

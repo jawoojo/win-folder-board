@@ -115,6 +115,15 @@ export interface ResolvedNavigationPath {
   focusItemPath: string | null;
 }
 
+// [ID 2.2] Windows 네이티브 셸 아이콘 배치 요청 DTO
+export interface NativeIconRequest {
+  cacheKey: string;
+  path: string;
+  isDir: boolean;
+  extension: string | null;
+  isCloudPlaceholder: boolean;
+}
+
 // [ID 5.1] 브라우저형 탭 상태 모델 (탭별 독립 뒤로/앞으로 히스토리 포함)
 export interface TabState {
   id: string;

@@ -4,6 +4,7 @@ import type {
   BasecampInfo,
   BoardSnapshot,
   FsEntry,
+  NativeIconRequest,
   PathRemap,
   ResolvedNavigationPath,
   SearchHit,
@@ -82,6 +83,14 @@ export async function resolveNavigationPath(rawPath: string): Promise<ResolvedNa
     return { dirPath: rawPath.trim(), focusItemPath: null };
   }
   return invoke<ResolvedNavigationPath>("resolve_navigation_path", { rawPath });
+}
+
+// [ID 2.2] Windows 네이티브 셸 파일·폴더 아이콘 배치 조회
+export async function getNativeIconsBatch(
+  requests: NativeIconRequest[],
+): Promise<Record<string, string>> {
+  if (!isTauriRuntime() || requests.length === 0) return {};
+  return invoke<Record<string, string>>("get_native_icons_batch", { requests });
 }
 
 export async function openItem(path: string): Promise<void> {

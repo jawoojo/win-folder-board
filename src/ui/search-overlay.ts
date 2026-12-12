@@ -1,7 +1,7 @@
 import { searchInBoard } from "../services/ipc";
 import type { SearchHit } from "../types";
 import { formatCompactDate } from "./format";
-import { createIcon, getEntryIconName } from "./icons";
+import { createNativeEntryIcon } from "./native-icons";
 
 export interface SearchOverlayCallbacks {
   getActiveRootPath: () => string | null;
@@ -69,7 +69,16 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
       const row = document.createElement("div");
       row.className = `wfb-search-item${idx === selectedIdx ? " is-selected" : ""}`;
 
-      row.appendChild(createIcon(getEntryIconName(hit.entry.isDir, hit.entry.extension), 14, "wfb-search-icon"));
+      row.appendChild(
+        createNativeEntryIcon({
+          path: hit.entry.path,
+          isDir: hit.entry.isDir,
+          extension: hit.entry.extension,
+          isCloudPlaceholder: hit.entry.isCloudPlaceholder,
+          size: 15,
+          className: "wfb-search-icon",
+        }),
+      );
 
       const main = document.createElement("div");
       main.className = "wfb-search-item-main";

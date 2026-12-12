@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::path::Path;
 
-use crate::models::QuickPlace;
+use crate::models::{NativeIconRequest, QuickPlace};
 
 #[cfg(target_os = "windows")]
 mod windows;
@@ -29,10 +30,12 @@ pub trait PlatformAdapter {
     // [ID 3.8] OS 휴지통 열기
     fn open_recycle_bin(&self) -> Result<(), String>;
 
-    // [ID 2.2] (Phase 1 구현 예정) 네이티브 셸 파일 아이콘 조회 (Windows: SHGetFileInfoW)
-    #[allow(dead_code)]
-    fn get_native_icon_data_url(&self, _path: &Path) -> Option<String> {
-        None
+    // [ID 2.2] 네이티브 셸 파일·폴더 아이콘 배치 조회 (Windows: SHGetFileInfoW + 메모리 캐시)
+    fn get_native_icons_batch(
+        &self,
+        _requests: &[NativeIconRequest],
+    ) -> HashMap<String, String> {
+        HashMap::new()
     }
 
     // [ID 2.3] (Phase 1 구현 예정) 외부 앱 네이티브 드래그 아웃 (Windows: OLE DoDragDrop + CF_HDROP)
