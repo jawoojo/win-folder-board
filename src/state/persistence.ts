@@ -54,6 +54,7 @@ export function serializeState(state: AppState): PersistedState {
     folderOrder: mapToRecord(state.folderOrder),
     cardSizes: mapToRecord(state.cardSizes),
     collapsedCards: Array.from(state.collapsedCards),
+    expandedSubfolders: Array.from(state.persistedExpandedSubfolders),
     pinnedItems: mapToRecord(state.pinnedItems),
     highlights: mapToRecord(state.highlights),
     boldItems: Array.from(state.boldItems),
@@ -125,6 +126,9 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
     }
     if (Array.isArray(parsed.collapsedCards)) {
       state.collapsedCards = new Set(parsed.collapsedCards);
+    }
+    if (Array.isArray(parsed.expandedSubfolders)) {
+      state.persistedExpandedSubfolders = new Set(parsed.expandedSubfolders);
     }
     if (parsed.pinnedItems && typeof parsed.pinnedItems === "object") {
       state.pinnedItems = new Map(Object.entries(parsed.pinnedItems));
@@ -223,6 +227,18 @@ export function remapMetadataPaths(state: AppState, remaps: PathRemap[]): void {
   }
   state.collapsedCards = nextCollapsed;
 
+  const nextPersistedExpanded = new Set<string>();
+  for (const k of state.persistedExpandedSubfolders) {
+    nextPersistedExpanded.add(rewritePath(k));
+  }
+  state.persistedExpandedSubfolders = nextPersistedExpanded;
+
+  const nextExpandedMap = new Map(state.expandedSubfolders);
+  state.expandedSubfolders.clear();
+  for (const [k, v] of nextExpandedMap.entries()) {
+    state.expandedSubfolders.set(rewritePath(k), v);
+  }
+
   const nextPinned = new Map<string, string[]>();
   for (const [parent, items] of state.pinnedItems.entries()) {
     const newParent = rewritePath(parent);
@@ -259,6 +275,7 @@ export async function runOrphanGcIfDue(state: AppState): Promise<number> {
   const tracked = new Set<string>();
   for (const p of state.cardSizes.keys()) tracked.add(p);
   for (const p of state.collapsedCards) tracked.add(p);
+  for (const p of state.persistedExpandedSubfolders) tracked.add(p);
   for (const p of state.highlights.keys()) tracked.add(p);
   for (const p of state.boldItems) tracked.add(p);
   for (const [parent, items] of state.pinnedItems.entries()) {
@@ -300,6 +317,8 @@ export async function runOrphanGcIfDue(state: AppState): Promise<number> {
   for (const p of expired) {
     state.cardSizes.delete(p);
     state.collapsedCards.delete(p);
+    state.persistedExpandedSubfolders.delete(p);
+    state.expandedSubfolders.delete(p);
     state.highlights.delete(p);
     state.boldItems.delete(p);
     state.pinnedItems.delete(p);

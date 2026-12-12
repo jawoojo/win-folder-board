@@ -330,6 +330,28 @@ body.is-row-resizing {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: text;
+  transition: background 100ms ease;
+}
+
+.wfb-root-crumb:hover {
+  background: var(--bg-hover);
+}
+
+/* [ID 3.10] 탐색기 스타일 인라인 주소창 (Ctrl+L / Alt+D / 브레드크럼 클릭) */
+.wfb-address-input {
+  flex: 1;
+  min-width: 140px;
+  max-width: 560px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-focus-row);
+  border-radius: var(--radius-s);
+  background: var(--bg-primary);
+  color: var(--text-normal);
+  font-family: inherit;
+  font-size: 12.5px;
+  outline: none;
 }
 
 .wfb-root-subpath {

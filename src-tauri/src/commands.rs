@@ -5,7 +5,10 @@ use tauri::{AppHandle, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::fs_ops;
-use crate::models::{BasecampInfo, BoardSnapshot, FolderCard, FsEntry, PathRemap, QuickPlace, SearchHit};
+use crate::models::{
+    BasecampInfo, BoardSnapshot, FolderCard, FsEntry, PathRemap, QuickPlace,
+    ResolvedNavigationPath, SearchHit,
+};
 use crate::platform;
 use crate::search::SearchIndexState;
 use crate::storage;
@@ -228,6 +231,50 @@ pub fn read_folder_children(folder_path: String) -> Result<Vec<FsEntry>, String>
     let adapter = platform::current();
     let (items, _) = scan_children(dir, adapter.as_ref(), CARD_INITIAL_ITEM_LIMIT);
     Ok(items)
+}
+
+// [ID 3.10] 탐색기 스타일 주소창 경로 검증·정규화 (따옴표 자동 제거 + 파일 경로 시 상위 폴더 이동 및 파일 포커스)
+#[tauri::command]
+pub fn resolve_navigation_path(raw_path: String) -> Result<ResolvedNavigationPath, String> {
+    let mut trimmed = raw_path.trim().to_string();
+    if (trimmed.starts_with('"') && trimmed.ends_with('"'))
+        || (trimmed.starts_with('\'') && trimmed.ends_with('\''))
+    {
+        if trimmed.len() >= 2 {
+            trimmed = trimmed[1..trimmed.len() - 1].trim().to_string();
+        }
+    }
+    if trimmed.is_empty() {
+        return Err("이동할 경로를 입력해 주세요.".into());
+    }
+
+    // Windows 드라이브 문자만 입력한 경우(예: "C:") 루트 슬래시 보정
+    let bytes = trimmed.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        trimmed.push('\\');
+    }
+
+    let path = Path::new(&trimmed);
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|_| format!("경로를 찾을 수 없습니다: {trimmed}"))?;
+
+    if meta.is_dir() {
+        Ok(ResolvedNavigationPath {
+            dir_path: trimmed,
+            focus_item_path: None,
+        })
+    } else if let Some(parent) = path.parent() {
+        let dir_str = parent.to_string_lossy().to_string();
+        if dir_str.is_empty() {
+            return Err(format!("상위 폴더를 확인할 수 없습니다: {trimmed}"));
+        }
+        Ok(ResolvedNavigationPath {
+            dir_path: dir_str,
+            focus_item_path: Some(trimmed),
+        })
+    } else {
+        Err(format!("유효한 폴더 경로가 아닙니다: {trimmed}"))
+    }
 }
 
 // [ID 3.6] Windows 탐색기 동일 동작: 기본 연결 프로그램으로 즉시 실행

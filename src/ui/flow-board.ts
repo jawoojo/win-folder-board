@@ -200,7 +200,7 @@ function renderSinglePane(
     });
   });
 
-  // [ID 4.1.3] Flow 휠 라우팅 (픽셀 누적기 + 노치 클램프로 1~2칸 정밀 스크롤)
+  // [ID 4.1.3] Flow 휠 라우팅 -> 일반 휠은 카드 내부 세로 스크롤 전용, Shift+휠(및 가로 휠)은 보드 가로 스크롤로 완전 통일
   pane.addEventListener(
     "wheel",
     (e: WheelEvent) => {
@@ -267,11 +267,6 @@ function renderSinglePane(
             return;
           }
         }
-      }
-
-      if (Math.abs(e.deltaY) > 0) {
-        pane.scrollLeft += e.deltaY;
-        e.preventDefault();
       }
     },
     { passive: false },

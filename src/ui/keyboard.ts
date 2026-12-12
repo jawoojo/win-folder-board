@@ -23,6 +23,7 @@ export interface KeyboardActions {
   onUndo: () => void;
   onHandleOverlayKey: (e: KeyboardEvent) => boolean;
   onFocusSearch: () => void;
+  onFocusAddressBar: () => void;
   onToggleShortcutModal: () => void;
   onRangeSelect: (tabId: string, cardPath: string, anchorPath: string, focusPath: string) => void;
   onSelectAllInCard: (tabId: string, cardPath: string) => void;
@@ -237,6 +238,16 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
     if ((!mod && !e.altKey && !e.shiftKey && e.code === "Slash") || (mod && !e.altKey && e.code === "KeyF")) {
       e.preventDefault();
       actions.onFocusSearch();
+      return;
+    }
+
+    // [ID 3.10] Ctrl/⌘+L 또는 Alt+D -> Windows 탐색기 스타일 인라인 주소창 포커스
+    if (
+      (mod && !e.altKey && !e.shiftKey && e.code === "KeyL") ||
+      (!mod && e.altKey && !e.shiftKey && e.code === "KeyD")
+    ) {
+      e.preventDefault();
+      actions.onFocusAddressBar();
       return;
     }
 

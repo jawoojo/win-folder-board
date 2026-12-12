@@ -1,6 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { BasecampInfo, BoardSnapshot, FsEntry, PathRemap, SearchHit } from "../types";
+import type {
+  BasecampInfo,
+  BoardSnapshot,
+  FsEntry,
+  PathRemap,
+  ResolvedNavigationPath,
+  SearchHit,
+} from "../types";
 
 // [ID 3.0] Tauri 런타임 감지 -> 일반 브라우저(vite dev 단독 미리보기)에서도 크래시 없이 UI 점검 가능
 export function isTauriRuntime(): boolean {
@@ -67,6 +74,14 @@ export async function loadBoardSnapshot(rootPath: string): Promise<BoardSnapshot
 export async function readFolderChildren(folderPath: string): Promise<FsEntry[]> {
   if (!isTauriRuntime()) return [];
   return invoke<FsEntry[]>("read_folder_children", { folderPath });
+}
+
+// [ID 3.10] 탐색기 스타일 주소창 경로 검증·정규화
+export async function resolveNavigationPath(rawPath: string): Promise<ResolvedNavigationPath> {
+  if (!isTauriRuntime()) {
+    return { dirPath: rawPath.trim(), focusItemPath: null };
+  }
+  return invoke<ResolvedNavigationPath>("resolve_navigation_path", { rawPath });
 }
 
 export async function openItem(path: string): Promise<void> {

@@ -12,6 +12,7 @@ import {
   openRecycleBin,
   readFolderChildren,
   renameEntry,
+  resolveNavigationPath,
   revealItem,
   trashEntries,
   watchDirectories,
@@ -40,7 +41,15 @@ import {
   getSecondaryTab,
   isItemPinned,
 } from "./state/store";
-import type { CardSizePreset, FolderCard, FolderOneShotSort, FsEntry, HighlightColor, SearchHit } from "./types";
+import type {
+  BoardSnapshot,
+  CardSizePreset,
+  FolderCard,
+  FolderOneShotSort,
+  FsEntry,
+  HighlightColor,
+  SearchHit,
+} from "./types";
 import type { ContextMenuItem } from "./ui/context-menu";
 import { closeContextMenu, isContextMenuOpen, openContextMenu } from "./ui/context-menu";
 import type { ContextMenuTarget, FlowBoardCallbacks } from "./ui/flow-board";
@@ -84,6 +93,8 @@ darkMediaQuery.addEventListener("change", () => {
 });
 
 let toastTimer: number | null = null;
+// [ID 3.10] 상단 브레드크럼 <-> 인라인 주소창 전환 상태
+let addressBarEditing = false;
 
 function showToast(message: string): void {
   state.toastMessage = message;
@@ -159,11 +170,13 @@ async function jumpToSearchHit(hit: SearchHit): Promise<void> {
         try {
           const children = await readFolderChildren(acc);
           state.expandedSubfolders.set(acc, children);
+          state.persistedExpandedSubfolders.add(acc);
         } catch {
           break;
         }
       }
     }
+    scheduleSave(state);
   }
 
   active.focusedCardPath = hit.topCardPath;
@@ -475,18 +488,6 @@ function resolveCarrySourcePaths(): string[] {
   return [];
 }
 
-function getCarryTargetEl(pane: HTMLElement, cardPath: string, folderPath: string): HTMLElement | null {
-  if (folderPath !== cardPath) {
-    return pane.querySelector<HTMLElement>(
-      `.wfb-row[data-card-path="${CSS.escape(cardPath)}"][data-item-path="${CSS.escape(folderPath)}"]`,
-    );
-  }
-  return (
-    pane.querySelector<HTMLElement>(`.wfb-card[data-card-path="${CSS.escape(cardPath)}"] .wfb-card-header`) ??
-    pane.querySelector<HTMLElement>(`.wfb-card[data-card-path="${CSS.escape(cardPath)}"]`)
-  );
-}
-
 // [ID 6.7] O(1) DOM Carry 타겟 하이라이트 동기화 -> 전체 보드 리렌더 없이 즉시 반응 + 뷰포트 자동 스크롤
 function syncCarryDom(tabId?: string): void {
   const activeId = tabId ?? state.activeTabId;
@@ -555,61 +556,7 @@ function ensureCardWindowIncludesPos(
   }
 }
 
-// [ID 6.7] Alt + ←/→ 2D 공간 옆 열 카드 탐색 (개별 행/헤더 rect 기준 + 끝 열 경계 정지)
-function findHorizontalCarryCard(
-  pane: HTMLElement,
-  orderedCards: FolderCard[],
-  direction: "left" | "right",
-  anchorX: number,
-  anchorY: number,
-  excludeCardPath: string | null,
-  movingPaths: string[],
-): { card: FolderCard; rect: DOMRect } | null {
-  const cardByPath = new Map(orderedCards.map((c) => [c.path, c]));
-  const excludeNorm = excludeCardPath ? normalizePathKey(excludeCardPath) : null;
-  const colThreshold = Math.max(40, state.columnWidth * 0.35);
-
-  const nodes = pane.querySelectorAll<HTMLElement>(
-    ".wfb-card-header, .wfb-row[data-item-path], .wfb-card-empty",
-  );
-
-  let best: { card: FolderCard; rect: DOMRect } | null = null;
-  let bestColDist = Number.POSITIVE_INFINITY;
-  let bestRowDist = Number.POSITIVE_INFINITY;
-
-  for (const el of nodes) {
-    const cardEl = el.closest<HTMLElement>(".wfb-card");
-    const cardPath = cardEl?.dataset.cardPath;
-    if (!cardPath) continue;
-    const card = cardByPath.get(cardPath);
-    if (!card) continue;
-    if (isInvalidCarryDest(card.path, movingPaths)) continue;
-    if (excludeNorm !== null && normalizePathKey(card.path) === excludeNorm) continue;
-
-    const rect = el.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) continue;
-
-    const dx = rect.left - anchorX;
-    if (direction === "right" && dx <= colThreshold) continue;
-    if (direction === "left" && dx >= -colThreshold) continue;
-
-    const colDist = Math.abs(dx);
-    const rowDist = Math.abs(rect.top + rect.height / 2 - anchorY);
-
-    if (
-      colDist < bestColDist - colThreshold ||
-      (Math.abs(colDist - bestColDist) <= colThreshold && rowDist < bestRowDist)
-    ) {
-      bestColDist = colDist;
-      bestRowDist = rowDist;
-      best = { card, rect };
-    }
-  }
-
-  return best;
-}
-
-// [ID 6.7] Alt+방향키 들고 이동 (원본 플러그인 계승: ↑/↓ 폴더 순회 · ←/→ 2D 열 이동 · 경계 정지)
+// [ID 6.7] Alt+방향키 들고 이동 (←/→ 카드 순서 이동 · ↑/↓ 폴더 순회 · 양 끝 경계 정지)
 function stepCarryMode(direction: CarryDirection): void {
   const active = getActiveTab(state);
   if (!active?.snapshot) return;
@@ -625,44 +572,27 @@ function stepCarryMode(direction: CarryDirection): void {
   const paths = justStarted ? resolveCarrySourcePaths() : state.carry!.paths;
   if (paths.length === 0) return;
 
-  let anchorX = state.carry?.anchorX ?? null;
-  let anchorY = state.carry?.anchorY ?? null;
-  if (justStarted) {
-    const focusEl =
-      pane.querySelector<HTMLElement>(".wfb-row.is-focused") ??
-      pane.querySelector<HTMLElement>(".wfb-card-header.is-focused") ??
-      pane.querySelector<HTMLElement>(".wfb-card.is-focused");
-    if (focusEl) {
-      const r = focusEl.getBoundingClientRect();
-      anchorX = r.left;
-      anchorY = r.top + r.height / 2;
-    }
-  }
-
   if (direction === "left" || direction === "right") {
-    if (anchorX === null || anchorY === null) return;
-    const excludePath = justStarted ? active.focusedCardPath : state.carry!.targetCardPath;
-    const found = findHorizontalCarryCard(
-      pane,
-      ordered,
-      direction,
-      anchorX,
-      anchorY,
-      excludePath,
-      paths,
-    );
-    // [ID 6.7] 맨 끝 열에 닿으면 순환하지 않고 경계 정지
-    if (!found) return;
+    const curPath = justStarted ? active.focusedCardPath : state.carry!.targetCardPath;
+    const curIdx = ordered.findIndex((c) => c.path === curPath);
+    const delta = direction === "right" ? 1 : -1;
+    let probe = (curIdx === -1 ? (delta > 0 ? -1 : ordered.length) : curIdx) + delta;
 
-    state.carry = {
-      paths,
-      targetCardPath: found.card.path,
-      targetFolderPath: found.card.path,
-      targetName: found.card.name,
-      anchorX: found.rect.left,
-      anchorY,
-    };
-    syncCarryDom(active.id);
+    // [ID 6.7] 카드 순서대로 1칸씩 이동하며 유효하지 않은 대상(자기 자신 등)만 건너뜀 + 양 끝 경계 정지
+    while (probe >= 0 && probe < ordered.length) {
+      const candidate = ordered[probe];
+      if (!isInvalidCarryDest(candidate.path, paths)) {
+        state.carry = {
+          paths,
+          targetCardPath: candidate.path,
+          targetFolderPath: candidate.path,
+          targetName: candidate.name,
+        };
+        syncCarryDom(active.id);
+        return;
+      }
+      probe += delta;
+    }
     return;
   }
 
@@ -748,16 +678,11 @@ function stepCarryMode(direction: CarryDirection): void {
     ensureCardWindowIncludesPos(pane, active.id, chosen.card, chosen.pos);
   }
 
-  const targetEl = getCarryTargetEl(pane, chosen.card.path, chosen.folderPath);
-  const nextRect = targetEl?.getBoundingClientRect();
-
   state.carry = {
     paths,
     targetCardPath: chosen.card.path,
     targetFolderPath: chosen.folderPath,
     targetName: chosen.name,
-    anchorX: nextRect ? nextRect.left : anchorX,
-    anchorY: nextRect ? nextRect.top + nextRect.height / 2 : anchorY,
   };
   syncCarryDom(active.id);
 }
@@ -804,9 +729,17 @@ async function bulkFoldSubfolders(expand: boolean): Promise<void> {
 
   if (!expand) {
     for (const sub of subdirs) {
+      const subNorm = normalizePathKey(sub.path);
       for (const key of Array.from(state.expandedSubfolders.keys())) {
-        if (key === sub.path || key.startsWith(`${sub.path}/`) || key.startsWith(`${sub.path}\\`)) {
+        const keyNorm = normalizePathKey(key);
+        if (keyNorm === subNorm || keyNorm.startsWith(`${subNorm}/`)) {
           state.expandedSubfolders.delete(key);
+        }
+      }
+      for (const key of Array.from(state.persistedExpandedSubfolders)) {
+        const keyNorm = normalizePathKey(key);
+        if (keyNorm === subNorm || keyNorm.startsWith(`${subNorm}/`)) {
+          state.persistedExpandedSubfolders.delete(key);
         }
       }
     }
@@ -818,14 +751,18 @@ async function bulkFoldSubfolders(expand: boolean): Promise<void> {
           try {
             const children = await readFolderChildren(sub.path);
             state.expandedSubfolders.set(sub.path, children);
+            state.persistedExpandedSubfolders.add(sub.path);
           } catch {
             // 접근 불가 폴더는 건너뜀
           }
+        } else {
+          state.persistedExpandedSubfolders.add(sub.path);
         }
       }),
     );
     showToast("하위 폴더 모두 펼침");
   }
+  scheduleSave(state);
   renderAll();
   syncDirectoryWatcher();
 }
@@ -1208,20 +1145,100 @@ function renderToolbar(): void {
   });
   left.appendChild(upBtn);
 
-  const crumb = document.createElement("div");
-  crumb.className = "wfb-root-crumb";
-  crumb.title = active?.rootPath ?? "";
-  const crumbTitle = document.createElement("span");
-  crumbTitle.textContent = active?.title ?? "";
-  crumb.appendChild(crumbTitle);
+  if (addressBarEditing && active) {
+    // [ID 3.10] 탐색기 스타일 인라인 주소창 (Ctrl+L / Alt+D / 브레드크럼 클릭)
+    const addrInput = document.createElement("input");
+    addrInput.type = "text";
+    addrInput.className = "wfb-address-input";
+    addrInput.value = active.rootPath;
+    addrInput.placeholder = "이동할 폴더 또는 파일 경로를 입력하거나 붙여넣으세요 (Enter 이동 · Esc 취소)";
+    let isSubmitting = false;
 
-  if (active?.rootPath) {
-    const sub = document.createElement("span");
-    sub.className = "wfb-root-subpath";
-    sub.textContent = active.rootPath;
-    crumb.appendChild(sub);
+    const finishEdit = () => {
+      if (!addressBarEditing) return;
+      addressBarEditing = false;
+      renderToolbar();
+    };
+
+    const submitAddress = async () => {
+      if (isSubmitting) return;
+      const raw = addrInput.value.trim();
+      if (!raw || normalizePathKey(raw) === normalizePathKey(active.rootPath)) {
+        finishEdit();
+        return;
+      }
+      isSubmitting = true;
+      try {
+        const resolved = await resolveNavigationPath(raw);
+        addressBarEditing = false;
+        await navigateTab(active.id, resolved.dirPath);
+        if (resolved.focusItemPath && active.snapshot) {
+          const targetNorm = normalizePathKey(resolved.focusItemPath);
+          const ownerCard = active.snapshot.cards.find((c) =>
+            c.items.some((item) => normalizePathKey(item.path) === targetNorm),
+          );
+          const matchedItem = ownerCard?.items.find((item) => normalizePathKey(item.path) === targetNorm);
+          if (ownerCard && matchedItem) {
+            active.focusedCardPath = ownerCard.path;
+            active.focusedItemPath = matchedItem.path;
+            state.inspectedEntry = matchedItem;
+            applyFocusDom(boardPanesEl, active, true);
+            renderStatusBar(statusBarEl, state);
+          }
+        }
+      } catch (err) {
+        showToast(String(err));
+        addrInput.focus();
+        addrInput.select();
+      } finally {
+        isSubmitting = false;
+      }
+    };
+
+    addrInput.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.code === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        void submitAddress();
+      } else if (e.code === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        finishEdit();
+      }
+    });
+    addrInput.addEventListener("blur", () => {
+      if (!isSubmitting) finishEdit();
+    });
+
+    left.appendChild(addrInput);
+    requestAnimationFrame(() => {
+      addrInput.focus();
+      addrInput.select();
+    });
+  } else {
+    const crumb = document.createElement("div");
+    crumb.className = "wfb-root-crumb";
+    crumb.title = active?.rootPath
+      ? `${active.rootPath}\n(클릭 또는 Ctrl+L / Alt+D로 경로 직접 입력·복사)`
+      : "";
+    crumb.addEventListener("click", () => {
+      if (!active) return;
+      addressBarEditing = true;
+      renderToolbar();
+    });
+    const crumbTitle = document.createElement("span");
+    crumbTitle.textContent = active?.title ?? "";
+    crumb.appendChild(crumbTitle);
+
+    if (active?.rootPath) {
+      const sub = document.createElement("span");
+      sub.className = "wfb-root-subpath";
+      sub.textContent = active.rootPath;
+      crumb.appendChild(sub);
+    }
+    left.appendChild(crumb);
   }
-  left.appendChild(crumb);
 
   const right = document.createElement("div");
   right.className = "wfb-toolbar-right";
@@ -1630,14 +1647,63 @@ function enterFolder(tabId: string, folderPath: string, folderName: string, forc
   }
 }
 
+// [ID 7.1] 영속 저장된 하위 폴더 펼침 상태 지연 복원 -> 현재 스냅샷에 노출되는 카드 하위 경로만 선별 로딩
+async function hydrateExpandedSubfoldersForCards(cardPaths: string[]): Promise<boolean> {
+  if (state.persistedExpandedSubfolders.size === 0 || cardPaths.length === 0) return false;
+
+  const activeCardNorms = cardPaths
+    .filter((p) => !state.collapsedCards.has(p))
+    .map((p) => normalizePathKey(p));
+  if (activeCardNorms.length === 0) return false;
+
+  const toLoad: string[] = [];
+  for (const subPath of state.persistedExpandedSubfolders) {
+    if (state.expandedSubfolders.has(subPath)) continue;
+    const normSub = normalizePathKey(subPath);
+    if (activeCardNorms.some((cardNorm) => normSub.startsWith(`${cardNorm}/`))) {
+      toLoad.push(subPath);
+    }
+  }
+
+  if (toLoad.length === 0) return false;
+
+  let loadedAny = false;
+  await Promise.all(
+    toLoad.map(async (subPath) => {
+      try {
+        const children = await readFolderChildren(subPath);
+        state.expandedSubfolders.set(subPath, children);
+        loadedAny = true;
+      } catch {
+        // 일시적으로 없는 경로는 메모리 캐시에만 건너뛰고 14일 유예 GC에 위임
+      }
+    }),
+  );
+  return loadedAny;
+}
+
+async function hydrateExpandedSubfoldersForSnapshot(snapshot: BoardSnapshot): Promise<boolean> {
+  const folderCardPaths = snapshot.cards.filter((c) => !c.isRootFiles).map((c) => c.path);
+  return hydrateExpandedSubfoldersForCards(folderCardPaths);
+}
+
 function toggleCardCollapse(cardPath: string): void {
-  if (state.collapsedCards.has(cardPath)) {
+  const wasCollapsed = state.collapsedCards.has(cardPath);
+  if (wasCollapsed) {
     state.collapsedCards.delete(cardPath);
   } else {
     state.collapsedCards.add(cardPath);
   }
   scheduleSave(state);
   renderAll();
+  if (wasCollapsed) {
+    void hydrateExpandedSubfoldersForCards([cardPath]).then((loaded) => {
+      if (loaded) {
+        renderAll();
+        syncDirectoryWatcher();
+      }
+    });
+  }
 }
 
 async function navigateTab(tabId: string, rootPath: string, titleOverride?: string): Promise<void> {
@@ -1659,6 +1725,7 @@ async function navigateTab(tabId: string, rootPath: string, titleOverride?: stri
     tab.snapshot = snapshot;
     tab.title = titleOverride ?? snapshot.rootName;
     tab.loading = false;
+    await hydrateExpandedSubfoldersForSnapshot(snapshot);
   } catch (err) {
     tab.loading = false;
     tab.error = String(err);
@@ -1733,6 +1800,8 @@ function closeTab(tabId: string): void {
 async function toggleSubfolder(folderPath: string): Promise<void> {
   if (state.expandedSubfolders.has(folderPath)) {
     state.expandedSubfolders.delete(folderPath);
+    state.persistedExpandedSubfolders.delete(folderPath);
+    scheduleSave(state);
     renderAll();
     syncDirectoryWatcher();
     return;
@@ -1743,6 +1812,8 @@ async function toggleSubfolder(folderPath: string): Promise<void> {
   } catch {
     state.expandedSubfolders.set(folderPath, []);
   }
+  state.persistedExpandedSubfolders.add(folderPath);
+  scheduleSave(state);
   renderAll();
   syncDirectoryWatcher();
 }
@@ -1883,6 +1954,11 @@ async function bootstrap(): Promise<void> {
       return highlightPalette.handleKey(e);
     },
     onFocusSearch: () => searchController.focusSearch(),
+    onFocusAddressBar: () => {
+      if (!getActiveTab(state)) return;
+      addressBarEditing = true;
+      renderToolbar();
+    },
     onToggleShortcutModal: () => toggleShortcutModal(),
     onRangeSelect: (tabId, cardPath, anchorPath, focusPath) => {
       const tab = state.tabs.find((t) => t.id === tabId);

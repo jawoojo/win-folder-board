@@ -108,6 +108,7 @@ pub fn run() {
             commands::get_basecamp_info,
             commands::load_board_snapshot,
             commands::read_folder_children,
+            commands::resolve_navigation_path,
             commands::open_item,
             commands::reveal_item,
             commands::open_recycle_bin,

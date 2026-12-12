@@ -86,6 +86,7 @@ export interface PersistedState {
   folderOrder: Record<string, string[]>;
   cardSizes: Record<string, CardSizeConfig>;
   collapsedCards: string[];
+  expandedSubfolders?: string[];
   pinnedItems: Record<string, string[]>;
   highlights: Record<string, HighlightColor>;
   boldItems: string[];
@@ -104,6 +105,12 @@ export interface SearchHit {
 export interface PathRemap {
   oldPath: string;
   newPath: string;
+}
+
+// [ID 3.10] 인라인 주소창 경로 해석 결과
+export interface ResolvedNavigationPath {
+  dirPath: string;
+  focusItemPath: string | null;
 }
 
 // [ID 5.1] 브라우저형 탭 상태 모델

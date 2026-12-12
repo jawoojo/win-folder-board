@@ -76,3 +76,11 @@ pub struct PathRemap {
     pub old_path: String,
     pub new_path: String,
 }
+
+// [ID 3.10] 인라인 주소창 경로 해석 결과 -> 폴더면 그대로 이동, 파일이면 상위 폴더 이동 후 해당 파일 자동 포커스
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedNavigationPath {
+    pub dir_path: String,
+    pub focus_item_path: Option<String>,
+}

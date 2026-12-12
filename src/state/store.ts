@@ -56,7 +56,7 @@ export interface ClipboardState {
   paths: string[];
 }
 
-// [ID 6.7] Alt+방향키 들고 이동(Carry Mode) 상태 (카드 루트 + 하위 폴더 타겟팅 및 2D 앵커 지원)
+// [ID 6.7] Alt+방향키 들고 이동(Carry Mode) 상태 (↑/↓ 폴더 순회 · ←/→ 카드 순서 이동)
 export type CarryDirection = "left" | "right" | "up" | "down";
 
 export interface CarryState {
@@ -64,8 +64,6 @@ export interface CarryState {
   targetCardPath: string;
   targetFolderPath: string;
   targetName: string;
-  anchorX: number | null;
-  anchorY: number | null;
 }
 
 // [ID 5.1] 앱 전역 UI 상태 저장소 (Vanilla TS 경량 단일 스토어)
@@ -113,8 +111,10 @@ export interface AppState {
   toastMessage: string | null;
   // [ID 4.7] 하단 상태바 표시용 현재 호버/포커스 항목
   inspectedEntry: FsEntry | null;
-  // [ID 4.1] 카드 내 펼쳐진 하위 폴더 캐시 (path -> children)
+  // [ID 4.1] 카드 내 펼쳐진 하위 폴더 캐시 (현재 로드된 항목: path -> children)
   expandedSubfolders: Map<string, FsEntry[]>;
+  // [ID 7.1] 영속 저장용 펼쳐진 하위 폴더 경로 집합 -> 미진입 탭 경로를 보존하면서 진입 시 지연 복원
+  persistedExpandedSubfolders: Set<string>;
   // [ID 4.1] 접힌 카드 경로 집합
   collapsedCards: Set<string>;
   // [ID 4.1.3] Flow 가상 윈도우 스크롤 오프셋 (`tabId::cardPath` -> 시작 행 인덱스)
@@ -174,6 +174,7 @@ export function createInitialState(): AppState {
     toastMessage: null,
     inspectedEntry: null,
     expandedSubfolders: new Map(),
+    persistedExpandedSubfolders: new Set(),
     collapsedCards: new Set(),
     cardWindowOffsets: new Map(),
     selectedPaths: new Set(),
