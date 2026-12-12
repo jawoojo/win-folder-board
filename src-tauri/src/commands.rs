@@ -71,11 +71,20 @@ fn scan_children(
         .filter_map(|e| build_entry(&e.path(), adapter))
         .collect();
 
-    // [ID 6.1] 기본 파일 정렬 = 최근 수정순 (동일 시간일 때 이름 오름차순)
+    // [ID 6.1] 카드 내 폴더 우선 배치 -> 300개 상한 절단 시에도 하위 폴더가 누락되지 않게 보장
+    // -> 폴더끼리는 이름순, 파일끼리는 최근 수정순(동일 시간일 때 이름 오름차순)
     entries.sort_by(|a, b| {
-        b.modified_ms
-            .cmp(&a.modified_ms)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| {
+                if a.is_dir {
+                    a.name.to_lowercase().cmp(&b.name.to_lowercase())
+                } else {
+                    b.modified_ms
+                        .cmp(&a.modified_ms)
+                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                }
+            })
     });
 
     let total = entries.len();

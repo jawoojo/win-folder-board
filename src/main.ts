@@ -24,9 +24,11 @@ import {
   runOrphanGcIfDue,
   scheduleSave,
 } from "./state/persistence";
+import type { CarryDirection } from "./state/store";
 import {
   DEFAULT_COLUMN_WIDTH,
   ROOT_FILES_ORDER_KEY,
+  cardWindowKey,
   createInitialState,
   createTab,
   findEntryByPath,
@@ -38,11 +40,11 @@ import {
   getSecondaryTab,
   isItemPinned,
 } from "./state/store";
-import type { CardSizePreset, FolderOneShotSort, FsEntry, HighlightColor, SearchHit } from "./types";
+import type { CardSizePreset, FolderCard, FolderOneShotSort, FsEntry, HighlightColor, SearchHit } from "./types";
 import type { ContextMenuItem } from "./ui/context-menu";
 import { closeContextMenu, isContextMenuOpen, openContextMenu } from "./ui/context-menu";
 import type { ContextMenuTarget, FlowBoardCallbacks } from "./ui/flow-board";
-import { renderBoardPanes, scrollCardWindowInPlace } from "./ui/flow-board";
+import { computeCardRowLimit, renderBoardPanes, scrollCardWindowInPlace } from "./ui/flow-board";
 import { createHighlightPalette } from "./ui/highlight-palette";
 import { createIcon } from "./ui/icons";
 import { applyFocusDom, bindKeyboardNavigation } from "./ui/keyboard";
@@ -434,39 +436,346 @@ async function performPasteInto(destDir: string): Promise<void> {
   }
 }
 
-// [ID 6.7] Alt+방향키 들고 이동(Carry Mode) 단계 이동 & Alt 해제 시 드롭
-function stepCarryMode(delta: number): void {
+// [ID 6.7] Windows 경로 대소문자/백슬래시 정규화 -> 순환 이동 차단 및 동일 부모 폴더 판별 안전성 보장
+function normalizePathKey(p: string): string {
+  return p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+function isInvalidCarryDest(destPath: string, movingPaths: string[]): boolean {
+  const normDest = normalizePathKey(destPath);
+  if (!normDest) return true;
+  return movingPaths.some((src) => {
+    const normSrc = normalizePathKey(src);
+    if (!normSrc) return true;
+    return normDest === normSrc || normDest.startsWith(`${normSrc}/`);
+  });
+}
+
+function isAllSourcesAlreadyInFolder(destPath: string, movingPaths: string[]): boolean {
+  if (movingPaths.length === 0) return false;
+  const normDest = normalizePathKey(destPath);
+  return movingPaths.every((p) => normalizePathKey(getParentDir(p)) === normDest);
+}
+
+function resolveCarrySourcePaths(): string[] {
+  const active = getActiveTab(state);
+  if (!active?.snapshot) return [];
+  if (state.selectedPaths.size > 0) {
+    return Array.from(state.selectedPaths);
+  }
+  if (active.focusedItemPath) {
+    return [active.focusedItemPath];
+  }
+  if (active.focusedCardPath) {
+    const card = active.snapshot.cards.find((c) => c.path === active.focusedCardPath);
+    if (card && !card.isRootFiles) {
+      return [card.path];
+    }
+  }
+  return [];
+}
+
+function getCarryTargetEl(pane: HTMLElement, cardPath: string, folderPath: string): HTMLElement | null {
+  if (folderPath !== cardPath) {
+    return pane.querySelector<HTMLElement>(
+      `.wfb-row[data-card-path="${CSS.escape(cardPath)}"][data-item-path="${CSS.escape(folderPath)}"]`,
+    );
+  }
+  return (
+    pane.querySelector<HTMLElement>(`.wfb-card[data-card-path="${CSS.escape(cardPath)}"] .wfb-card-header`) ??
+    pane.querySelector<HTMLElement>(`.wfb-card[data-card-path="${CSS.escape(cardPath)}"]`)
+  );
+}
+
+// [ID 6.7] O(1) DOM Carry 타겟 하이라이트 동기화 -> 전체 보드 리렌더 없이 즉시 반응 + 뷰포트 자동 스크롤
+function syncCarryDom(tabId?: string): void {
+  const activeId = tabId ?? state.activeTabId;
+  const pane = activeId
+    ? boardPanesEl.querySelector<HTMLElement>(`.wfb-pane[data-tab-id="${CSS.escape(activeId)}"]`)
+    : null;
+
+  boardPanesEl
+    .querySelectorAll<HTMLElement>(".wfb-card.is-carry-target, .wfb-row.is-carry-target")
+    .forEach((el) => el.classList.remove("is-carry-target"));
+
+  if (pane && state.carry) {
+    const { targetCardPath, targetFolderPath } = state.carry;
+    let scrollEl: HTMLElement | null = null;
+    if (targetFolderPath === targetCardPath) {
+      const cardEl = pane.querySelector<HTMLElement>(
+        `.wfb-card[data-card-path="${CSS.escape(targetCardPath)}"]`,
+      );
+      if (cardEl) {
+        cardEl.classList.add("is-carry-target");
+        scrollEl = cardEl.querySelector<HTMLElement>(".wfb-card-header") ?? cardEl;
+      }
+    } else {
+      const rowEl = pane.querySelector<HTMLElement>(
+        `.wfb-row[data-card-path="${CSS.escape(targetCardPath)}"][data-item-path="${CSS.escape(targetFolderPath)}"]`,
+      );
+      if (rowEl) {
+        rowEl.classList.add("is-carry-target");
+        scrollEl = rowEl;
+      }
+    }
+    scrollEl?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  renderFloatingBar();
+}
+
+function ensureCardWindowIncludesPos(
+  pane: HTMLElement,
+  tabId: string,
+  card: FolderCard,
+  pos: number,
+): void {
+  if (pos < 0) return;
+  const tab = state.tabs.find((t) => t.id === tabId);
+  if (!tab) return;
+  const cardEl = pane.querySelector<HTMLElement>(
+    `.wfb-card[data-card-path="${CSS.escape(card.path)}"]`,
+  );
+  if (!cardEl || cardEl.dataset.windowed !== "true") return;
+
+  const paneHeight = pane.clientHeight || boardPanesEl.clientHeight || window.innerHeight - 100;
+  const limit = computeCardRowLimit(getCardSizeConfig(state, card.path), paneHeight);
+  if (!Number.isFinite(limit)) return;
+
+  const winKey = cardWindowKey(tabId, card.path);
+  const curOffset = state.cardWindowOffsets.get(winKey) ?? 0;
+  let desiredDelta = 0;
+  if (pos < curOffset) {
+    desiredDelta = pos - curOffset;
+  } else if (pos >= curOffset + limit) {
+    desiredDelta = pos - (curOffset + limit - 1);
+  }
+  if (desiredDelta !== 0) {
+    scrollCardWindowInPlace(cardEl, card, tab, paneHeight, desiredDelta, state, createBoardCallbacks());
+  }
+}
+
+// [ID 6.7] Alt + ←/→ 2D 공간 옆 열 카드 탐색 (개별 행/헤더 rect 기준 + 끝 열 경계 정지)
+function findHorizontalCarryCard(
+  pane: HTMLElement,
+  orderedCards: FolderCard[],
+  direction: "left" | "right",
+  anchorX: number,
+  anchorY: number,
+  excludeCardPath: string | null,
+  movingPaths: string[],
+): { card: FolderCard; rect: DOMRect } | null {
+  const cardByPath = new Map(orderedCards.map((c) => [c.path, c]));
+  const excludeNorm = excludeCardPath ? normalizePathKey(excludeCardPath) : null;
+  const colThreshold = Math.max(40, state.columnWidth * 0.35);
+
+  const nodes = pane.querySelectorAll<HTMLElement>(
+    ".wfb-card-header, .wfb-row[data-item-path], .wfb-card-empty",
+  );
+
+  let best: { card: FolderCard; rect: DOMRect } | null = null;
+  let bestColDist = Number.POSITIVE_INFINITY;
+  let bestRowDist = Number.POSITIVE_INFINITY;
+
+  for (const el of nodes) {
+    const cardEl = el.closest<HTMLElement>(".wfb-card");
+    const cardPath = cardEl?.dataset.cardPath;
+    if (!cardPath) continue;
+    const card = cardByPath.get(cardPath);
+    if (!card) continue;
+    if (isInvalidCarryDest(card.path, movingPaths)) continue;
+    if (excludeNorm !== null && normalizePathKey(card.path) === excludeNorm) continue;
+
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) continue;
+
+    const dx = rect.left - anchorX;
+    if (direction === "right" && dx <= colThreshold) continue;
+    if (direction === "left" && dx >= -colThreshold) continue;
+
+    const colDist = Math.abs(dx);
+    const rowDist = Math.abs(rect.top + rect.height / 2 - anchorY);
+
+    if (
+      colDist < bestColDist - colThreshold ||
+      (Math.abs(colDist - bestColDist) <= colThreshold && rowDist < bestRowDist)
+    ) {
+      bestColDist = colDist;
+      bestRowDist = rowDist;
+      best = { card, rect };
+    }
+  }
+
+  return best;
+}
+
+// [ID 6.7] Alt+방향키 들고 이동 (원본 플러그인 계승: ↑/↓ 폴더 순회 · ←/→ 2D 열 이동 · 경계 정지)
+function stepCarryMode(direction: CarryDirection): void {
   const active = getActiveTab(state);
   if (!active?.snapshot) return;
-  const ordered = getOrderedCards(state, active.rootPath, active.snapshot.cards);
-  if (ordered.length < 2) return;
+  const pane = boardPanesEl.querySelector<HTMLElement>(
+    `.wfb-pane[data-tab-id="${CSS.escape(active.id)}"]`,
+  );
+  if (!pane) return;
 
-  if (!state.carry) {
-    const paths = resolveActionPaths(active.focusedItemPath);
-    if (paths.length === 0) return;
-    const curCardIdx = ordered.findIndex((c) => c.path === active.focusedCardPath);
-    const nextIdx = Math.max(0, Math.min(ordered.length - 1, (curCardIdx === -1 ? 0 : curCardIdx) + delta));
-    const target = ordered[nextIdx];
-    state.carry = { paths, targetCardPath: target.path, targetCardName: target.name };
-  } else {
-    const curIdx = ordered.findIndex((c) => c.path === state.carry!.targetCardPath);
-    const nextIdx = Math.max(0, Math.min(ordered.length - 1, (curIdx === -1 ? 0 : curIdx) + delta));
-    const target = ordered[nextIdx];
-    state.carry = {
-      paths: state.carry.paths,
-      targetCardPath: target.path,
-      targetCardName: target.name,
-    };
+  const ordered = getOrderedCards(state, active.rootPath, active.snapshot.cards);
+  if (ordered.length === 0) return;
+
+  const justStarted = state.carry === null;
+  const paths = justStarted ? resolveCarrySourcePaths() : state.carry!.paths;
+  if (paths.length === 0) return;
+
+  let anchorX = state.carry?.anchorX ?? null;
+  let anchorY = state.carry?.anchorY ?? null;
+  if (justStarted) {
+    const focusEl =
+      pane.querySelector<HTMLElement>(".wfb-row.is-focused") ??
+      pane.querySelector<HTMLElement>(".wfb-card-header.is-focused") ??
+      pane.querySelector<HTMLElement>(".wfb-card.is-focused");
+    if (focusEl) {
+      const r = focusEl.getBoundingClientRect();
+      anchorX = r.left;
+      anchorY = r.top + r.height / 2;
+    }
   }
-  renderAll();
+
+  if (direction === "left" || direction === "right") {
+    if (anchorX === null || anchorY === null) return;
+    const excludePath = justStarted ? active.focusedCardPath : state.carry!.targetCardPath;
+    const found = findHorizontalCarryCard(
+      pane,
+      ordered,
+      direction,
+      anchorX,
+      anchorY,
+      excludePath,
+      paths,
+    );
+    // [ID 6.7] 맨 끝 열에 닿으면 순환하지 않고 경계 정지
+    if (!found) return;
+
+    state.carry = {
+      paths,
+      targetCardPath: found.card.path,
+      targetFolderPath: found.card.path,
+      targetName: found.card.name,
+      anchorX: found.rect.left,
+      anchorY,
+    };
+    syncCarryDom(active.id);
+    return;
+  }
+
+  // [ID 6.7] Alt + ↑/↓: 보드 내 모든 유효 폴더 타겟(카드 루트 + 펼쳐진 카드의 하위 폴더) 위→아래 순회
+  interface FolderCarryTarget {
+    cardIdx: number;
+    card: FolderCard;
+    folderPath: string;
+    name: string;
+    pos: number;
+  }
+
+  const allTargets: FolderCarryTarget[] = [];
+  ordered.forEach((card, cardIdx) => {
+    if (!isInvalidCarryDest(card.path, paths)) {
+      allTargets.push({
+        cardIdx,
+        card,
+        folderPath: card.path,
+        name: card.name,
+        pos: -1,
+      });
+    }
+    if (!state.collapsedCards.has(card.path)) {
+      const flatRows = flattenCardRows(state, card);
+      flatRows.forEach((row, idx) => {
+        if (row.entry.isDir && !isInvalidCarryDest(row.entry.path, paths)) {
+          allTargets.push({
+            cardIdx,
+            card,
+            folderPath: row.entry.path,
+            name: row.entry.name,
+            pos: idx,
+          });
+        }
+      });
+    }
+  });
+
+  if (allTargets.length === 0) return;
+
+  let chosen: FolderCarryTarget | null = null;
+  if (justStarted) {
+    const originCardIdx = ordered.findIndex((c) => c.path === active.focusedCardPath);
+    let originPos = -1;
+    if (originCardIdx >= 0 && active.focusedItemPath) {
+      const flat = flattenCardRows(state, ordered[originCardIdx]);
+      originPos = flat.findIndex((r) => r.entry.path === active.focusedItemPath);
+    }
+
+    const nonSameParent = allTargets.filter((t) => !isAllSourcesAlreadyInFolder(t.folderPath, paths));
+    const pool = nonSameParent.length > 0 ? nonSameParent : allTargets;
+
+    if (direction === "up") {
+      const before = pool.filter(
+        (t) => t.cardIdx < originCardIdx || (t.cardIdx === originCardIdx && t.pos < originPos),
+      );
+      chosen = before.length > 0 ? before[before.length - 1] : null;
+    } else {
+      const after = pool.filter(
+        (t) => t.cardIdx > originCardIdx || (t.cardIdx === originCardIdx && t.pos > originPos),
+      );
+      chosen = after.length > 0 ? after[0] : null;
+    }
+  } else {
+    const curTargetNorm = normalizePathKey(state.carry!.targetFolderPath);
+    const curCardNorm = normalizePathKey(state.carry!.targetCardPath);
+    const curFlatIdx = allTargets.findIndex(
+      (t) =>
+        normalizePathKey(t.card.path) === curCardNorm &&
+        normalizePathKey(t.folderPath) === curTargetNorm,
+    );
+    const delta = direction === "down" ? 1 : -1;
+    const nextFlatIdx = curFlatIdx === -1 ? 0 : curFlatIdx + delta;
+    if (nextFlatIdx >= 0 && nextFlatIdx < allTargets.length) {
+      chosen = allTargets[nextFlatIdx];
+    }
+  }
+
+  if (!chosen) return;
+
+  if (chosen.pos >= 0) {
+    ensureCardWindowIncludesPos(pane, active.id, chosen.card, chosen.pos);
+  }
+
+  const targetEl = getCarryTargetEl(pane, chosen.card.path, chosen.folderPath);
+  const nextRect = targetEl?.getBoundingClientRect();
+
+  state.carry = {
+    paths,
+    targetCardPath: chosen.card.path,
+    targetFolderPath: chosen.folderPath,
+    targetName: chosen.name,
+    anchorX: nextRect ? nextRect.left : anchorX,
+    anchorY: nextRect ? nextRect.top + nextRect.height / 2 : anchorY,
+  };
+  syncCarryDom(active.id);
 }
 
 function commitCarryMode(): void {
   if (!state.carry) return;
-  const { paths, targetCardPath } = state.carry;
+  const { paths, targetFolderPath } = state.carry;
   state.carry = null;
-  renderFloatingBar();
-  void performMoveItems(paths, targetCardPath);
+  syncCarryDom();
+  if (!isAllSourcesAlreadyInFolder(targetFolderPath, paths)) {
+    void performMoveItems(paths, targetFolderPath);
+  }
+}
+
+function cancelCarryMode(): void {
+  if (!state.carry) return;
+  state.carry = null;
+  syncCarryDom();
 }
 
 // [ID 6.8] [ / ] 일괄 접기/펼치기 (포커스 카드 하위폴더 일괄, 직속 카드에서는 전체 카드 일괄)
@@ -778,7 +1087,7 @@ function renderFloatingBar(): void {
     floatingBarEl.classList.remove("is-hidden");
     floatingBarEl.classList.add("is-carry");
     const msg = document.createElement("span");
-    msg.textContent = `${state.carry.paths.length}개 항목 들고 이동 → ${state.carry.targetCardName}  (Alt 떼면 드롭 · Esc 취소)`;
+    msg.textContent = `${state.carry.paths.length}개 항목 들고 이동 → ${state.carry.targetName}  (Alt 떼면 드롭 · Esc 취소)`;
     floatingBarEl.appendChild(msg);
     return;
   }
@@ -1668,8 +1977,9 @@ async function bootstrap(): Promise<void> {
     onBulkFoldSubfolders: (expand) => {
       void bulkFoldSubfolders(expand);
     },
-    onStepCarry: (delta) => stepCarryMode(delta),
+    onStepCarry: (direction) => stepCarryMode(direction),
     onCommitCarry: () => commitCarryMode(),
+    onCancelCarry: () => cancelCarryMode(),
     onMoveSelectedToCardIndex: (idx) => {
       const active = getActiveTab(state);
       if (!active?.snapshot) return;

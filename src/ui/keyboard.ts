@@ -1,4 +1,4 @@
-import type { AppState } from "../state/store";
+import type { AppState, CarryDirection } from "../state/store";
 import { findEntryByPath, flattenCardRows, getActiveTab, getOrderedCards } from "../state/store";
 import type { TabState } from "../types";
 
@@ -35,8 +35,9 @@ export interface KeyboardActions {
   onNewFolder: () => void;
   onTrashSelected: () => void;
   onBulkFoldSubfolders: (expand: boolean) => void;
-  onStepCarry: (delta: number) => void;
+  onStepCarry: (direction: CarryDirection) => void;
   onCommitCarry: () => void;
+  onCancelCarry: () => void;
   onMoveSelectedToCardIndex: (idx: number) => void;
   onGoParent: () => void;
   onRefresh: () => void;
@@ -191,10 +192,16 @@ function setFocus(state: AppState, tab: TabState, target: FocusTarget, actions: 
 
 // [ID 5.2] 한글 IME 무관 물리 키코드(e.code) 기반 키보드 퍼스트 내비게이션 바인딩
 export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions): void {
-  // [ID 6.7] Alt 들고 이동 중 Alt 키를 떼면 대상 폴더에 즉시 드롭
+  // [ID 6.7] Alt 들고 이동 중 Alt 키를 떼면 대상 폴더에 즉시 드롭, 창 포커스 이탈(Alt+Tab 등) 시 안전 취소
   window.addEventListener("keyup", (e) => {
     if ((e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight") && state.carry) {
       actions.onCommitCarry();
+    }
+  });
+
+  window.addEventListener("blur", () => {
+    if (state.carry) {
+      actions.onCancelCarry();
     }
   });
 
@@ -370,7 +377,7 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 6.7] Alt + 방향키 -> 항목 들고 이동 (Carry Mode, Alt 키를 떼면 드롭)
+    // [ID 6.7] Alt + 방향키 -> 항목 들고 이동 (↑/↓ 폴더 순회 · ←/→ 2D 열 이동, Alt 떼면 드롭)
     if (
       !mod &&
       e.altKey &&
@@ -378,8 +385,13 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       (e.code === "ArrowLeft" || e.code === "ArrowRight" || e.code === "ArrowUp" || e.code === "ArrowDown")
     ) {
       e.preventDefault();
-      const delta = e.code === "ArrowRight" || e.code === "ArrowDown" ? 1 : -1;
-      actions.onStepCarry(delta);
+      const dirMap: Record<string, CarryDirection> = {
+        ArrowLeft: "left",
+        ArrowRight: "right",
+        ArrowUp: "up",
+        ArrowDown: "down",
+      };
+      actions.onStepCarry(dirMap[e.code]);
       return;
     }
 

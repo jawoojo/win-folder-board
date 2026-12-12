@@ -863,15 +863,18 @@ body.is-row-resizing {
   top: 0;
   bottom: 0;
   left: 13px;
-  width: calc(var(--wfb-tree-depth, 1) * 14px);
   pointer-events: none;
   opacity: 0;
   transition: opacity 140ms ease;
-  background-image: repeating-linear-gradient(
-    to right,
-    var(--border-guide) 0 1px,
-    transparent 1px 14px
-  );
+}
+
+/* [ID 4.1.4] 개별 border-left 1px 세로선 -> Windows 125%/150% 비정수 DPI에서도 유령선·두께 번짐 없이 선명 유지 */
+.wfb-row-guide-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px solid var(--border-guide);
 }
 
 .wfb-shell.has-subfolder-guides .wfb-card:hover .wfb-row-guides,
@@ -1345,6 +1348,13 @@ body.is-row-resizing {
   background: var(--bg-card-focus) !important;
   border-color: var(--border-focus-row) !important;
   box-shadow: inset 0 0 0 1px var(--border-focus-card);
+}
+
+/* [ID 6.7] Alt 들고 이동 시 하위 폴더 행 타겟 강조 */
+.wfb-row.is-carry-target {
+  background: rgba(75, 123, 184, 0.13);
+  color: var(--text-normal);
+  box-shadow: inset 0 0 0 1.5px rgba(75, 123, 184, 0.72);
 }
 
 /* [ID 6.7] 펼쳐진 하위 폴더 통합 둥근 블록 테두리 강조 (obsidian-plugin-styles.css [ID 6.7.32] 동일) */

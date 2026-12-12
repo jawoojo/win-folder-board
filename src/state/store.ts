@@ -56,11 +56,16 @@ export interface ClipboardState {
   paths: string[];
 }
 
-// [ID 6.7] Alt+방향키 들고 이동(Carry Mode) 상태
+// [ID 6.7] Alt+방향키 들고 이동(Carry Mode) 상태 (카드 루트 + 하위 폴더 타겟팅 및 2D 앵커 지원)
+export type CarryDirection = "left" | "right" | "up" | "down";
+
 export interface CarryState {
   paths: string[];
   targetCardPath: string;
-  targetCardName: string;
+  targetFolderPath: string;
+  targetName: string;
+  anchorX: number | null;
+  anchorY: number | null;
 }
 
 // [ID 5.1] 앱 전역 UI 상태 저장소 (Vanilla TS 경량 단일 스토어)
@@ -227,7 +232,7 @@ export function getOrderedCards(state: AppState, rootPath: string, cards: Folder
   return copy;
 }
 
-// [ID 6.1] 카드/폴더 내 항목 정렬 -> 상단 핀 고정 항목을 고정 순서(1->2->3)대로 맨 위에 배치 후 나머지는 선택 정렬
+// [ID 6.1] 카드/폴더 내 항목 정렬 -> 핀 고정(지정 순서) > 비고정 하위 폴더(자연수 이름순) > 비고정 파일(선택 정렬)
 export function getOrderedEntries(
   state: AppState,
   parentPath: string,
@@ -237,6 +242,9 @@ export function getOrderedEntries(
   const pinRank = new Map<string, number>();
   pinnedList.forEach((p, idx) => pinRank.set(p, idx));
 
+  const compareName = (a: FsEntry, b: FsEntry) =>
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+
   const copy = [...entries];
   copy.sort((a, b) => {
     const pa = pinRank.get(a.path);
@@ -245,13 +253,18 @@ export function getOrderedEntries(
     if (pa !== undefined) return -1;
     if (pb !== undefined) return 1;
 
-    if (state.fileSortMode === "name") {
-      return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    if (a.isDir !== b.isDir) {
+      return a.isDir ? -1 : 1;
     }
-    return (
-      b.modifiedMs - a.modifiedMs ||
-      a.name.toLowerCase().localeCompare(b.name.toLowerCase())
-    );
+
+    if (a.isDir) {
+      return compareName(a, b);
+    }
+
+    if (state.fileSortMode === "name") {
+      return compareName(a, b);
+    }
+    return b.modifiedMs - a.modifiedMs || compareName(a, b);
   });
   return copy;
 }

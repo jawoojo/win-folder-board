@@ -492,7 +492,11 @@ function renderCard(
   const cardBold = state.boldItems.has(card.path);
   const orderKey = getCardOrderKey(card);
   const isRootMoved = card.isRootFiles && cardIndex > 0;
-  const isCarryTarget = state.carry?.targetCardPath === card.path;
+  const isCarryTarget = Boolean(
+    state.carry &&
+      state.carry.targetCardPath === card.path &&
+      state.carry.targetFolderPath === card.path,
+  );
 
   const flatRows = isCollapsed ? [] : flattenCardRows(state, card);
   const limit = computeCardRowLimit(sizeCfg, paneHeight);
@@ -824,11 +828,18 @@ function createEntryRow(
   const hl = state.highlights.get(entry.path);
   const bold = state.boldItems.has(entry.path);
   const isRenaming = state.renamingPath === entry.path;
+  const isCarryRow = Boolean(
+    state.carry &&
+      state.carry.targetCardPath === cardPath &&
+      state.carry.targetFolderPath === entry.path &&
+      state.carry.targetFolderPath !== cardPath,
+  );
 
   row.className =
     `wfb-row${entry.isDir ? " is-dir" : ""}${isItemFocused ? " is-focused" : ""}` +
     `${isSelected ? " is-selected" : ""}${isCut ? " is-cut" : ""}` +
-    `${pinned ? " is-pinned" : ""}${depth > 0 ? " has-tree-guides" : ""}`;
+    `${pinned ? " is-pinned" : ""}${depth > 0 ? " has-tree-guides" : ""}` +
+    `${isCarryRow ? " is-carry-target" : ""}`;
   row.dataset.cardPath = cardPath;
   row.dataset.parentPath = parentPath;
   row.dataset.itemPath = entry.path;
@@ -838,11 +849,17 @@ function createEntryRow(
   row.style.paddingLeft = `${8 + depth * 14}px`;
   row.title = entry.name;
 
-  // [ID 4.1.4] 2단계 이상 하위 폴더 세로 계층선 오버레이
+  // [ID 4.1.4] 2단계 이상 하위 폴더 세로 계층선 -> 개별 border-left 1px 선으로 Windows 비정수 DPI 유령선·두께 편차 차단
   if (depth > 0) {
     const guides = document.createElement("span");
     guides.className = "wfb-row-guides";
-    guides.style.setProperty("--wfb-tree-depth", String(depth));
+    guides.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < depth; i++) {
+      const line = document.createElement("span");
+      line.className = "wfb-row-guide-line";
+      line.style.left = `${i * 14}px`;
+      guides.appendChild(line);
+    }
     row.appendChild(guides);
   }
 
