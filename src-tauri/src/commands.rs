@@ -390,20 +390,64 @@ pub fn open_recycle_bin() -> Result<(), String> {
     platform::current().open_recycle_bin()
 }
 
-// [ID 1.2] 사용자 지정 글로벌 호출 단축키 런타임 변경
-// -> 기존 등록 단축키를 모두 해제하고 새 단축키를 즉시 등록해 재시작 없이 적용
+// [ID 1.2] 사용자 지정 글로벌 호출 단축키 런타임 변경 (빈 문자열 = 끄기, 실패 시 이전 단축키 자동 롤백)
 #[tauri::command]
-pub fn set_global_hotkey(app: AppHandle, shortcut: String) -> Result<(), String> {
+pub fn set_global_hotkey(
+    app: AppHandle,
+    hotkey_state: State<'_, crate::GlobalHotkeyState>,
+    shortcut: String,
+) -> Result<(), String> {
+    let trimmed = shortcut.trim().to_string();
+    let prev = hotkey_state
+        .0
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
 
+    if trimmed.is_empty() {
+        if let Ok(mut guard) = hotkey_state.0.lock() {
+            guard.clear();
+        }
+        return Ok(());
+    }
+
     let app_handle = app.clone();
-    gs.on_shortcut(shortcut.as_str(), move |_app, _shortcut, event| {
+    let register_res = gs.on_shortcut(trimmed.as_str(), move |_app, _shortcut, event| {
         if event.state() == ShortcutState::Pressed {
             crate::toggle_main_window(&app_handle);
         }
-    })
-    .map_err(|e| format!("단축키 '{shortcut}' 등록 실패: {e}"))
+    });
+
+    if let Err(err) = register_res {
+        // [ID 1.2] 다른 앱과 충돌 시 기존 단축키 복구 -> 단축키가 통째로 풀리는 사고 방지
+        if !prev.is_empty() {
+            let rollback_handle = app.clone();
+            let _ = gs.on_shortcut(prev.as_str(), move |_app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    crate::toggle_main_window(&rollback_handle);
+                }
+            });
+        }
+        return Err(format!("단축키 '{trimmed}'을(를) 등록할 수 없습니다 (다른 앱에서 사용 중일 수 있음): {err}"));
+    }
+
+    if let Ok(mut guard) = hotkey_state.0.lock() {
+        *guard = trimmed;
+    }
+    Ok(())
+}
+
+// [ID 1.3] 트레이 숨김 시 WebView2 TrySuspend 초절전 모드 런타임 토글
+#[tauri::command]
+pub fn set_tray_suspend_enabled(
+    suspend_state: State<'_, crate::TraySuspendState>,
+    enabled: bool,
+) -> Result<(), String> {
+    suspend_state.set_enabled(enabled);
+    Ok(())
 }
 
 // [ID 3.9] 활성 탭 경로 및 펼친 하위 폴더 실시간 감시 등록

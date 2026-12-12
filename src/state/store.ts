@@ -1,6 +1,7 @@
 import type {
   BasecampInfo,
   CardSizeConfig,
+  ContextMenuMode,
   FileSortMode,
   FolderCard,
   FsEntry,
@@ -17,6 +18,7 @@ export const MAX_COLUMN_WIDTH = 520;
 export const DEFAULT_FLOW_COLS = 4;
 export const MIN_FLOW_COLS = 1;
 export const FLOW_SPLIT_MIN_COL_WIDTH = 160;
+export const DEFAULT_GLOBAL_HOTKEY = "Alt+Space";
 export const ROW_HEIGHT_PX = 25;
 // [ID 6.1.1] 직속 파일 카드 자유 순서 배치용 가상 키 (실제 폴더 경로와 충돌 방지 + GC 보호 대상)
 export const ROOT_FILES_ORDER_KEY = "__ROOT_FILES__";
@@ -82,6 +84,11 @@ export interface AppState {
   sidebarOpen: boolean;
   // [ID 4.5] 고정 탭에서 1단계 폴더 진입 시 자동으로 새 탭 생성 옵션
   pinnedTabOpensNewTab: boolean;
+  // [ID 1.2 / 1.3] 글로벌 호출 단축키 (빈 문자열=사용 안 함) 및 트레이 숨김 시 WebView2 초절전 옵션(기본 OFF)
+  globalHotkey: string;
+  traySuspendEnabled: boolean;
+  // [ID 6.3] 우클릭 기본 메뉴 모드 ("hybrid"=0ms 전용 메뉴 / "native"=Windows 원본 셸 메뉴)
+  contextMenuMode: ContextMenuMode;
   // [ID 4.6] Flow 카드 내 5글자 압축 날짜 표시 토글
   showCompactDate: boolean;
   // [ID 4.8] 테마 모드 (시스템 / 라이트 / 다크)
@@ -163,6 +170,9 @@ export function createInitialState(): AppState {
     secondaryTabId: null,
     sidebarOpen: true,
     pinnedTabOpensNewTab: true,
+    globalHotkey: DEFAULT_GLOBAL_HOTKEY,
+    traySuspendEnabled: false,
+    contextMenuMode: "hybrid",
     showCompactDate: false,
     theme: "system",
     showSubfolderGuides: true,

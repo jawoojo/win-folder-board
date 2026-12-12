@@ -144,6 +144,12 @@ export async function setGlobalHotkey(shortcut: string): Promise<void> {
   await invoke("set_global_hotkey", { shortcut });
 }
 
+// [ID 1.3] 트레이 숨김 시 WebView2 TrySuspend 초절전 모드 토글
+export async function setTraySuspendEnabled(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_tray_suspend_enabled", { enabled });
+}
+
 // [ID 3.9] 활성 탭 경로 및 펼친 하위 폴더 실시간 감시 등록
 export async function watchDirectories(roots: string[], extraSubfolders: string[]): Promise<void> {
   if (!isTauriRuntime()) return;

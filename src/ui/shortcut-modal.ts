@@ -48,6 +48,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: "L", desc: "포커스 카드 높이 강제 고정 토글" },
       { keys: "M", desc: "카드 우측 5글자 압축 날짜 표시 토글" },
       { keys: "Esc", desc: "선택 · 클립보드 · 이동 · 팔레트 닫기" },
+      { keys: "Ctrl/⌘ + ,", desc: "설정 창 열기/닫기 (호출 단축키 변경 등)" },
       { keys: "?", desc: "단축키 도움말 열기/닫기" },
     ],
   },

@@ -6,6 +6,9 @@ mod search;
 mod storage;
 mod watcher;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -13,20 +16,50 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
+// [ID 1.3] 트레이 숨김 시 WebView2 TrySuspend 활성 여부 (기본 OFF -> 0ms 무지연 호출 최우선, 설정에서 켜기 가능)
+pub struct TraySuspendState(AtomicBool);
+
+impl TraySuspendState {
+    pub fn new(enabled: bool) -> Self {
+        Self(AtomicBool::new(enabled))
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        self.0.store(enabled, Ordering::Relaxed);
+    }
+}
+
+// [ID 1.2] 현재 등록된 글로벌 호출 단축키 상태 -> 변경 실패 시 이전 단축키 자동 롤백용
+pub struct GlobalHotkeyState(pub Mutex<String>);
+
 // [ID 1.2] 메인 창 Show/Hide 토글 (트레이 클릭 & 글로벌 단축키 공용)
-// -> 창을 닫지 않고 숨김 유지하여 0.05초 체감 호출 달성 + 숨길 때 OS 절전 훅 호출
+// -> 창을 닫지 않고 숨김 유지하여 0.05초 체감 호출 달성 + 절전 옵션 활성 시에만 TrySuspend/Resume 호출
 pub fn toggle_main_window(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
+
+    let suspend_enabled = app
+        .try_state::<TraySuspendState>()
+        .map(|s| s.is_enabled())
+        .unwrap_or(false);
 
     let visible = window.is_visible().unwrap_or(false);
     let focused = window.is_focused().unwrap_or(false);
 
     if visible && focused {
         let _ = window.hide();
-        platform::current().on_hide_to_tray();
+        if suspend_enabled {
+            platform::suspend_webview(&window);
+        }
     } else {
+        if suspend_enabled {
+            platform::resume_webview(&window);
+        }
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -89,19 +122,30 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
-            // [ID 3.9 / 5.4] 실시간 감시 & 보드 내 검색 인덱스 상태 등록
+            // [ID 1.2 / 1.3 / 3.9 / 5.4] 런타임 절전·단축키 상태 및 실시간 감시·검색 인덱스 등록
+            app.manage(TraySuspendState::new(false));
+            app.manage(GlobalHotkeyState(Mutex::new("Alt+Space".into())));
             app.manage(search::SearchIndexState::new());
             app.manage(watcher::DirWatcherState::new(app.handle().clone()));
             setup_tray(app)?;
             setup_default_hotkey(app);
             Ok(())
         })
-        // [ID 1.1] X 버튼 닫기 시 프로세스 종료 대신 트레이 숨김 전환 -> 재호출 속도 0.05초 유지
+        // [ID 1.1] X 버튼 닫기 시 프로세스 종료 대신 트레이 숨김 (초절전 옵션 활성 시에만 TrySuspend)
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
-                platform::current().on_hide_to_tray();
+                let suspend_enabled = window
+                    .app_handle()
+                    .try_state::<TraySuspendState>()
+                    .map(|s| s.is_enabled())
+                    .unwrap_or(false);
+                if suspend_enabled {
+                    if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
+                        platform::suspend_webview(&wv);
+                    }
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -119,6 +163,7 @@ pub fn run() {
             commands::reveal_item,
             commands::open_recycle_bin,
             commands::set_global_hotkey,
+            commands::set_tray_suspend_enabled,
             commands::watch_directories,
             commands::load_persisted_state,
             commands::save_persisted_state,

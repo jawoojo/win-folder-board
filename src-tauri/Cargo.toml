@@ -44,6 +44,8 @@ windows = { version = "0.58", features = [
     "Win32_System_SystemServices",
 ] }
 windows-core = "0.58"
+webview2-com = "0.38"
+windows-core-webview2 = { package = "windows-core", version = "0.61" }
 png = "0.17"
 base64 = "0.22"
 

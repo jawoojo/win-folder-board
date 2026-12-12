@@ -70,8 +70,25 @@ pub trait PlatformAdapter {
         Ok(false)
     }
 
-    // [ID 1.3] (Phase 1 구현 예정) 트레이 숨김 시 웹뷰 절전 처리 (Windows: WebView2 TrySuspend)
+    // [ID 1.3] 트레이 숨김 시 웹뷰 절전 처리 (Windows: WebView2 TrySuspend -> 모듈 레벨 suspend_webview 사용)
+    #[allow(dead_code)]
     fn on_hide_to_tray(&self) {}
+}
+
+// [ID 1.3] 트레이 숨김 시 WebView2 TrySuspend 호출 (8GB RAM 백그라운드 절전)
+pub fn suspend_webview(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    windows::suspend_webview(window);
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
+}
+
+// [ID 1.3] 창 재호출 시 WebView2 Resume 호출 (0.05초 체감 복귀)
+pub fn resume_webview(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    windows::resume_webview(window);
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
 }
 
 // [ID 2.1] 현재 타깃 OS에 맞는 플랫폼 어댑터 반환

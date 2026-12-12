@@ -44,7 +44,7 @@ use windows::Win32::UI::Shell::{
     CMINVOKECOMMANDINFOEX, DROPFILES, DragQueryFileW, HDROP, IContextMenu, IContextMenu2,
     IContextMenu3, ILClone, ILFindLastID, ILRemoveLastID, IShellFolder, SEE_MASK_UNICODE,
     SHCreateDataObject, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES,
-    SHGetDesktopFolder, SHGetFileInfoW, SHParseDisplayName,
+    SHGetDesktopFolder, SHGetFileInfoW, SHParseDisplayName, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow,
@@ -1124,12 +1124,30 @@ impl PlatformAdapter for WindowsAdapter {
     }
 
     fn open_with_default_app(&self, path: &Path) -> Result<(), String> {
-        // [ID 3.6] Windows 탐색기와 동일하게 기본 연결 프로그램으로 즉시 실행
-        Command::new("cmd")
-            .args(["/C", "start", "", &path.to_string_lossy()])
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| format!("파일 실행 실패: {e}"))
+        // [ID 3.6] Win32 ShellExecuteW로 기본 연결 프로그램 즉시 실행
+        // -> cmd /C start의 콘솔 깜빡임 및 파일명 특수문자(&, %, 괄호) 파싱 깨짐 원천 차단
+        let verb = to_wide_null("open");
+        let file = to_wide_null(&path.to_string_lossy());
+        let dir_wide = path.parent().map(|p| to_wide_null(&p.to_string_lossy()));
+        let dir_ptr = dir_wide
+            .as_ref()
+            .map(|v| PCWSTR(v.as_ptr()))
+            .unwrap_or(PCWSTR::null());
+
+        let ret = unsafe {
+            ShellExecuteW(
+                HWND::default(),
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(file.as_ptr()),
+                PCWSTR::null(),
+                dir_ptr,
+                SW_SHOWNORMAL,
+            )
+        };
+        if (ret.0 as isize) <= 32 {
+            return Err(format!("파일 실행 실패 (코드: {})", ret.0 as isize));
+        }
+        Ok(())
     }
 
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), String> {
@@ -1223,7 +1241,41 @@ impl PlatformAdapter for WindowsAdapter {
         run_native_context_menu(hwnd_raw, paths, extended)
     }
 
-    fn on_hide_to_tray(&self) {
-        // [ID 1.3] TODO(Phase 1): WebView2 ICoreWebView2_3::TrySuspend 호출로 8GB RAM 백그라운드 절전 최적화
-    }
+    fn on_hide_to_tray(&self) {}
+}
+
+// [ID 1.3] 트레이 숨김 시 WebView2 ICoreWebView2_3::TrySuspend 호출 -> 8GB RAM 백그라운드 절전 최적화
+// -> TrySuspend는 WebView2 IsVisible=false 상태에서만 성공하므로 숨김 직후 명시적 비가시 설정 후 일시 정지
+pub fn suspend_webview(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|wv| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+        use webview2_com::TrySuspendCompletedHandler;
+        use windows_core_webview2::Interface;
+
+        let controller = wv.controller();
+        let _ = controller.SetIsVisible(false);
+        if let Ok(core) = controller.CoreWebView2() {
+            if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                let handler =
+                    TrySuspendCompletedHandler::create(Box::new(|_res, _successful| Ok(())));
+                let _ = core3.TrySuspend(&handler);
+            }
+        }
+    });
+}
+
+// [ID 1.3] 트레이/글로벌 단축키 재호출 시 WebView2 Resume -> 0.05초 체감 복귀
+pub fn resume_webview(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|wv| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+        use windows_core_webview2::Interface;
+
+        let controller = wv.controller();
+        if let Ok(core) = controller.CoreWebView2() {
+            if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                let _ = core3.Resume();
+            }
+        }
+        let _ = controller.SetIsVisible(true);
+    });
 }

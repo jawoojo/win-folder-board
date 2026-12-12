@@ -48,6 +48,10 @@ export function serializeState(state: AppState): PersistedState {
     columnWidth: state.columnWidth,
     flowSplitMode: state.flowSplitMode,
     flowCols: state.flowCols,
+    globalHotkey: state.globalHotkey,
+    traySuspendEnabled: state.traySuspendEnabled,
+    pinnedTabOpensNewTab: state.pinnedTabOpensNewTab,
+    contextMenuMode: state.contextMenuMode,
     sidebarOpen: state.sidebarOpen,
     showCompactDate: state.showCompactDate,
     fileSortMode: state.fileSortMode,
@@ -110,6 +114,19 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
       state.flowCols = Math.max(MIN_FLOW_COLS, Math.round(parsed.flowCols));
     } else {
       state.flowCols = DEFAULT_FLOW_COLS;
+    }
+
+    if (typeof parsed.globalHotkey === "string") {
+      state.globalHotkey = parsed.globalHotkey;
+    }
+    if (typeof parsed.traySuspendEnabled === "boolean") {
+      state.traySuspendEnabled = parsed.traySuspendEnabled;
+    }
+    if (typeof parsed.pinnedTabOpensNewTab === "boolean") {
+      state.pinnedTabOpensNewTab = parsed.pinnedTabOpensNewTab;
+    }
+    if (parsed.contextMenuMode === "hybrid" || parsed.contextMenuMode === "native") {
+      state.contextMenuMode = parsed.contextMenuMode;
     }
 
     if (typeof parsed.sidebarOpen === "boolean") state.sidebarOpen = parsed.sidebarOpen;

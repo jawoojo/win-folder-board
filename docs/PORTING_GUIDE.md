@@ -82,15 +82,15 @@
   * `?` 단축키 치트시트 모달
 
 ### 선택 검토 (추후 필요 시 도입)
-- [ ] 열 분할 스냅 토글 (`flowSplitMode`: 화면 폭에 맞춰 2~5열 등분)
+- [x] 열 분할 스냅 토글 (`flowSplitMode`: 화면 폭에 맞춰 2~5열 등분)
 - [ ] '최근 수정 파일' 가상 카드
 - [ ] 부드러운 폴더 접기/펼치기 슬라이드 애니메이션
 
 ### Windows 11 PC 마무리 (나머지 ~15% — `src-tauri/src/platform/windows.rs`)
-- [ ] **네이티브 파일·폴더 아이콘**: `SHGetFileInfoW` + 확장자/경로별 메모리 캐시
-- [ ] **외부 앱 네이티브 드래그 아웃**: OLE `DoDragDrop` + `CF_HDROP` + 2단계 창 동작(내부 유지 / 외부 반투명 · 최대화 상단 숨김존)
-- [ ] **Windows 원본 우클릭 셸 메뉴**: `IContextMenu` / `TrackPopupMenuEx` (`Shift+우클릭` 즉시 호출 + 하이브리드 더보기 연동)
-- [ ] **시스템 클립보드 & 8GB RAM 절전**: `CF_HDROP` 클립보드 복사/잘라내기 + `IFileOperation` 배치 휴지통 + 트레이 숨김 시 WebView2 `TrySuspend`
+- [x] **네이티브 파일·폴더 아이콘**: `SHGetFileInfoW` + 확장자/경로별 메모리 캐시
+- [x] **외부 앱 네이티브 드래그 아웃**: OLE `DoDragDrop` + `CF_HDROP` + 창 밖 이탈 반투명 처리
+- [x] **Windows 원본 우클릭 셸 메뉴**: `IContextMenu` / `IContextMenu3` + `TrackPopupMenuEx` (`Shift+우클릭` 즉시 호출 + 하이브리드 더보기 연동)
+- [x] **시스템 클립보드 & 8GB RAM 절전**: `CF_HDROP` 양방향 클립보드 복사/잘라내기 + `ShellExecuteW` 실행 안정화 + 트레이 숨김 시 WebView2 `TrySuspend`/`Resume`
 
 ### Phase 3 확장
 - [ ] **상세 목록(List/Detail) 뷰 모드** (`이름 | 수정일 | 생성일 | 크기 | 유형` 컬럼 정렬)

@@ -17,6 +17,8 @@ import {
   resolveNavigationPath,
   revealItem,
   setClipboardFiles,
+  setGlobalHotkey,
+  setTraySuspendEnabled,
   showNativeContextMenu,
   startExternalDrag,
   trashEntries,
@@ -65,6 +67,12 @@ import { openNamePromptModal } from "./ui/name-modal";
 import { bindPointerDrag } from "./ui/pointer-drag";
 import { togglePopoverMenu } from "./ui/popover";
 import { createSearchController } from "./ui/search-overlay";
+import {
+  closeSettingsModal,
+  handleSettingsModalKey,
+  isSettingsModalOpen,
+  toggleSettingsModal,
+} from "./ui/settings-modal";
 import { closeShortcutModal, isShortcutModalOpen, toggleShortcutModal } from "./ui/shortcut-modal";
 import { renderSidebar } from "./ui/sidebar";
 import { renderStatusBar } from "./ui/status-bar";
@@ -825,12 +833,16 @@ async function openWindowsShellContextMenu(paths: string[], extended: boolean): 
   }
 }
 
-// [ID 6.3] 0ms 하이브리드 우클릭 컨텍스트 메뉴 빌더
+// [ID 6.3] 0ms 하이브리드 우클릭 컨텍스트 메뉴 빌더 (설정에서 Windows 원본 기본 전환 지원)
 function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
   const active = getActiveTab(state);
 
-  // [ID 2.5] Shift + 우클릭 -> Windows 원본 셸 컨텍스트 메뉴(확장 동사 포함) 즉시 팝업
-  if (e.shiftKey) {
+  // [ID 2.5 / 6.3] 하이브리드 모드: Shift+우클릭 = 원본 셸 메뉴 / 원본 기본 모드: 일반 우클릭 = 원본 셸 메뉴
+  const useNativeShell =
+    state.basecamp?.platform === "windows" &&
+    (state.contextMenuMode === "native" ? !e.shiftKey : e.shiftKey);
+
+  if (useNativeShell) {
     let nativePaths: string[] = [];
     if (target.kind === "row" && target.entry) {
       const isMulti = state.selectedPaths.size >= 2 && state.selectedPaths.has(target.entry.path);
@@ -840,7 +852,7 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
     } else if (target.parentPath || active?.rootPath) {
       nativePaths = [target.parentPath || active!.rootPath];
     }
-    void openWindowsShellContextMenu(nativePaths, true);
+    void openWindowsShellContextMenu(nativePaths, e.shiftKey);
     return;
   }
 
@@ -1085,6 +1097,81 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
   }
 
   openContextMenu(e.clientX, e.clientY, items);
+}
+
+// [ID 1.4] 설정 모달 오픈 (글로벌 단축키 변경 · 초절전 토글 · 탐색/우클릭/화면 표시 통합 관리)
+function openSettingsDialog(): void {
+  closeShortcutModal();
+  toggleSettingsModal(state, {
+    onApplyGlobalHotkey: async (shortcut) => {
+      try {
+        await setGlobalHotkey(shortcut);
+        state.globalHotkey = shortcut;
+        scheduleSave(state);
+        showToast(shortcut ? `호출 단축키 변경됨: ${shortcut}` : "글로벌 호출 단축키 꺼짐");
+        return true;
+      } catch (err) {
+        showToast(String(err));
+        return false;
+      }
+    },
+    onToggleTraySuspend: async (enabled) => {
+      state.traySuspendEnabled = enabled;
+      scheduleSave(state);
+      try {
+        await setTraySuspendEnabled(enabled);
+        showToast(
+          enabled ? "트레이 숨김 시 초절전 모드 켜짐" : "트레이 숨김 시 즉시 호출 모드 (초절전 꺼짐)",
+        );
+      } catch (err) {
+        showToast(String(err));
+      }
+    },
+    onTogglePinnedTabNewTab: (enabled) => {
+      state.pinnedTabOpensNewTab = enabled;
+      scheduleSave(state);
+    },
+    onChangeContextMenuMode: (mode) => {
+      state.contextMenuMode = mode;
+      scheduleSave(state);
+      showToast(
+        mode === "native"
+          ? "기본 우클릭: Windows 원본 메뉴 (Shift+우클릭 전용 메뉴)"
+          : "기본 우클릭: 하이브리드 0ms 메뉴 (Shift+우클릭 원본)",
+      );
+    },
+    onChangeTheme: (theme) => {
+      state.theme = theme;
+      applyTheme();
+      scheduleSave(state);
+      renderToolbar();
+    },
+    onChangeFileSortMode: (mode) => {
+      state.fileSortMode = mode;
+      scheduleSave(state);
+      renderAll();
+    },
+    onToggleFlowSplitMode: (enabled) => {
+      state.flowSplitMode = enabled;
+      scheduleSave(state);
+      renderAll();
+    },
+    onToggleSubfolderGuides: (enabled) => {
+      state.showSubfolderGuides = enabled;
+      scheduleSave(state);
+      renderAll();
+    },
+    onToggleCardBorders: (enabled) => {
+      state.showCardBorders = enabled;
+      scheduleSave(state);
+      renderAll();
+    },
+    onToggleCompactDate: (enabled) => {
+      state.showCompactDate = enabled;
+      scheduleSave(state);
+      renderAll();
+    },
+  });
 }
 
 // [ID 6.6 / 6.7] 다중 선택 / Alt 들고 이동 플로팅 상태 바 렌더링
@@ -1489,8 +1576,19 @@ function renderToolbar(): void {
   helpBtn.className = "wfb-tool-btn";
   helpBtn.title = "단축키 도움말 (?)";
   helpBtn.appendChild(createIcon("help-circle", 15));
-  helpBtn.addEventListener("click", toggleShortcutModal);
+  helpBtn.addEventListener("click", () => {
+    closeSettingsModal();
+    toggleShortcutModal();
+  });
   right.appendChild(helpBtn);
+
+  const settingsBtn = document.createElement("button");
+  settingsBtn.type = "button";
+  settingsBtn.className = "wfb-tool-btn";
+  settingsBtn.title = "설정 (Ctrl+,)";
+  settingsBtn.appendChild(createIcon("settings", 15));
+  settingsBtn.addEventListener("click", () => openSettingsDialog());
+  right.appendChild(settingsBtn);
 
   const refreshBtn = document.createElement("button");
   refreshBtn.type = "button";
@@ -2087,6 +2185,9 @@ async function bootstrap(): Promise<void> {
       }
     },
     onHandleOverlayKey: (e) => {
+      if (isSettingsModalOpen()) {
+        return handleSettingsModalKey(e);
+      }
       if (isShortcutModalOpen()) {
         if (e.code === "Escape" || e.key === "?" || (e.shiftKey && e.code === "Slash")) {
           e.preventDefault();
@@ -2108,7 +2209,11 @@ async function bootstrap(): Promise<void> {
       addressBarEditing = true;
       renderToolbar();
     },
-    onToggleShortcutModal: () => toggleShortcutModal(),
+    onToggleShortcutModal: () => {
+      closeSettingsModal();
+      toggleShortcutModal();
+    },
+    onToggleSettingsModal: () => openSettingsDialog(),
     onRangeSelect: (tabId, cardPath, anchorPath, focusPath) => {
       const tab = state.tabs.find((t) => t.id === tabId);
       const card = tab?.snapshot?.cards.find((c) => c.path === cardPath);
@@ -2285,6 +2390,14 @@ async function bootstrap(): Promise<void> {
 
   state.basecamp = await getBasecampInfo();
   const persisted = await hydratePersistedState(state);
+
+  // [ID 1.2 / 1.3] 저장된 트레이 초절전 옵션 및 사용자 지정 글로벌 단축키를 백엔드에 동기화
+  void setTraySuspendEnabled(state.traySuspendEnabled).catch(() => {});
+  if (state.globalHotkey !== "Alt+Space") {
+    void setGlobalHotkey(state.globalHotkey).catch((err) => {
+      showToast(String(err));
+    });
+  }
 
   if (state.favorites.length === 0) {
     state.favorites = [...state.basecamp.favorites];

@@ -62,6 +62,9 @@ export type FolderOneShotSort = "name-asc" | "name-desc" | "count-desc" | "modif
 // [ID 4.8] 테마 모드 (시스템 OS 추종 / 라이트 / 다크)
 export type ThemeMode = "system" | "light" | "dark";
 
+// [ID 6.3] 우클릭 컨텍스트 메뉴 기본 동작 (하이브리드 0ms 전용 메뉴 vs Windows 원본 셸 메뉴)
+export type ContextMenuMode = "hybrid" | "native";
+
 // [ID 7.1] state.json 영속 스키마 (완전 비파괴 로컬 메타데이터)
 export interface PersistedTabRecord {
   rootPath: string;
@@ -77,6 +80,10 @@ export interface PersistedState {
   columnWidth: number;
   flowSplitMode?: boolean;
   flowCols?: number;
+  globalHotkey?: string;
+  traySuspendEnabled?: boolean;
+  pinnedTabOpensNewTab?: boolean;
+  contextMenuMode?: ContextMenuMode;
   sidebarOpen: boolean;
   showCompactDate: boolean;
   fileSortMode: FileSortMode;

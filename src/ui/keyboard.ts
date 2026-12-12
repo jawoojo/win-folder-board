@@ -25,6 +25,7 @@ export interface KeyboardActions {
   onFocusSearch: () => void;
   onFocusAddressBar: () => void;
   onToggleShortcutModal: () => void;
+  onToggleSettingsModal: () => void;
   onRangeSelect: (tabId: string, cardPath: string, anchorPath: string, focusPath: string) => void;
   onSelectAllInCard: (tabId: string, cardPath: string) => void;
   onClearTransientStates: () => boolean;
@@ -249,6 +250,13 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
     if (!mod && !e.altKey && (e.key === "?" || (e.shiftKey && e.code === "Slash"))) {
       e.preventDefault();
       actions.onToggleShortcutModal();
+      return;
+    }
+
+    // [ID 1.4] Ctrl/⌘ + , -> 설정 모달 토글
+    if (mod && !e.altKey && !e.shiftKey && e.code === "Comma") {
+      e.preventDefault();
+      actions.onToggleSettingsModal();
       return;
     }
 
