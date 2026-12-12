@@ -428,7 +428,7 @@ export function toggleSettingsModal(state: AppState, cb: SettingsModalCallbacks)
   dialog.className = "wfb-settings-dialog";
 
   const header = document.createElement("div");
-  header.className = "wfb-shortcut-header";
+  header.className = "wfb-settings-header";
 
   const titleWrap = document.createElement("div");
   titleWrap.className = "wfb-settings-title-wrap";

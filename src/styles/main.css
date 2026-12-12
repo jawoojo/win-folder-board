@@ -1795,9 +1795,20 @@ body.is-pointer-dragging * {
   flex-direction: column;
   border-radius: 10px;
   background: var(--bg-primary);
+  color: var(--text-normal);
   border: 1px solid var(--border-focus-card);
   box-shadow: var(--shadow-popover);
   overflow: hidden;
+}
+
+.wfb-settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  padding: 13px 16px 12px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
 }
 
 .wfb-settings-title-wrap {
@@ -1808,7 +1819,7 @@ body.is-pointer-dragging * {
 }
 
 .wfb-settings-body {
-  padding: 10px 18px 18px;
+  padding: 14px 18px 18px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
