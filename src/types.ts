@@ -75,6 +75,8 @@ export interface PersistedState {
   showSubfolderGuides: boolean;
   showCardBorders: boolean;
   columnWidth: number;
+  flowSplitMode?: boolean;
+  flowCols?: number;
   sidebarOpen: boolean;
   showCompactDate: boolean;
   fileSortMode: FileSortMode;
@@ -113,7 +115,7 @@ export interface ResolvedNavigationPath {
   focusItemPath: string | null;
 }
 
-// [ID 5.1] 브라우저형 탭 상태 모델
+// [ID 5.1] 브라우저형 탭 상태 모델 (탭별 독립 뒤로/앞으로 히스토리 포함)
 export interface TabState {
   id: string;
   rootPath: string;
@@ -124,4 +126,6 @@ export interface TabState {
   error: string | null;
   focusedCardPath: string | null;
   focusedItemPath: string | null;
+  history: string[];
+  historyIndex: number;
 }

@@ -16,7 +16,9 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: "Ctrl/⌘ + ↑/↓", desc: "현재 카드 맨 위 · 맨 아래로 점프" },
       { keys: "PgUp/Dn · U/D", desc: "현재 카드 15줄씩 빠른 이동" },
       { keys: "Enter", desc: "파일 기본 앱 실행 / 폴더 진입 (Ctrl+Enter 새 탭)" },
-      { keys: "Backspace", desc: "상위 폴더로 이동" },
+      { keys: "Alt + ← / →", desc: "이전 · 다음 방문 폴더 이동 (마우스 측면 버튼 지원)" },
+      { keys: "Alt + ↑ · Backspace", desc: "상위 폴더로 이동 (위로가기)" },
+      { keys: "Ctrl/⌘+L · Alt+D", desc: "인라인 주소창 열기 (경로 복사·붙여넣기 이동)" },
       { keys: "/ · Ctrl/⌘+F", desc: "보드 내 초고속 검색 (+ 한글 초성 검색)" },
       { keys: "Ctrl/⌘ + \\", desc: "좌측 베이스캠프 사이드바 접기/펼치기" },
     ],
@@ -24,7 +26,6 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "파일 관리 & 정리",
     items: [
-      { keys: "Alt + 방향키", desc: "선택 항목 들고 이동 (Alt 떼면 드롭 · Esc 취소)" },
       { keys: "Alt + 1 ~ 9", desc: "N번째 카드로 원키 즉시 이동" },
       { keys: "Shift + ↑/↓", desc: "범위 다중 선택 (Ctrl/⌘+클릭 개별 선택)" },
       { keys: "Ctrl/⌘ + A", desc: "현재 카드 전체 선택" },

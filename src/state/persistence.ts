@@ -5,7 +5,14 @@ import {
 } from "../services/ipc";
 import type { CardSizeConfig, HighlightColor, PathRemap, PersistedState } from "../types";
 import type { AppState, UndoSnapshot } from "./store";
-import { DEFAULT_COLUMN_WIDTH, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, ROOT_FILES_ORDER_KEY } from "./store";
+import {
+  DEFAULT_COLUMN_WIDTH,
+  DEFAULT_FLOW_COLS,
+  MAX_COLUMN_WIDTH,
+  MIN_COLUMN_WIDTH,
+  MIN_FLOW_COLS,
+  ROOT_FILES_ORDER_KEY,
+} from "./store";
 
 const SAVE_DEBOUNCE_MS = 250;
 const MAX_UNDO_DEPTH = 50;
@@ -39,6 +46,8 @@ export function serializeState(state: AppState): PersistedState {
     showSubfolderGuides: state.showSubfolderGuides,
     showCardBorders: state.showCardBorders,
     columnWidth: state.columnWidth,
+    flowSplitMode: state.flowSplitMode,
+    flowCols: state.flowCols,
     sidebarOpen: state.sidebarOpen,
     showCompactDate: state.showCompactDate,
     fileSortMode: state.fileSortMode,
@@ -92,6 +101,15 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
       );
     } else {
       state.columnWidth = DEFAULT_COLUMN_WIDTH;
+    }
+
+    if (typeof parsed.flowSplitMode === "boolean") {
+      state.flowSplitMode = parsed.flowSplitMode;
+    }
+    if (typeof parsed.flowCols === "number" && Number.isFinite(parsed.flowCols)) {
+      state.flowCols = Math.max(MIN_FLOW_COLS, Math.round(parsed.flowCols));
+    } else {
+      state.flowCols = DEFAULT_FLOW_COLS;
     }
 
     if (typeof parsed.sidebarOpen === "boolean") state.sidebarOpen = parsed.sidebarOpen;

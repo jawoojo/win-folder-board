@@ -27,7 +27,6 @@ import {
 } from "./state/persistence";
 import type { CarryDirection } from "./state/store";
 import {
-  DEFAULT_COLUMN_WIDTH,
   ROOT_FILES_ORDER_KEY,
   cardWindowKey,
   createInitialState,
@@ -1133,12 +1132,35 @@ function renderToolbar(): void {
   });
   left.appendChild(sidebarBtn);
 
+  // [ID 3.11] Windows 탐색기 동일 3버튼 내비게이션: 뒤로(Alt+←) · 앞으로(Alt+→) · 위로(Alt+↑ / Backspace)
+  const backBtn = document.createElement("button");
+  backBtn.type = "button";
+  backBtn.className = "wfb-tool-btn";
+  backBtn.title = "뒤로 이동 (Alt+← 또는 마우스 뒤로 버튼)";
+  backBtn.disabled = !active || active.historyIndex <= 0;
+  backBtn.appendChild(createIcon("arrow-left", 15));
+  backBtn.addEventListener("click", () => {
+    if (active) void goHistoryStep(active.id, -1);
+  });
+  left.appendChild(backBtn);
+
+  const forwardBtn = document.createElement("button");
+  forwardBtn.type = "button";
+  forwardBtn.className = "wfb-tool-btn";
+  forwardBtn.title = "앞으로 이동 (Alt+→ 또는 마우스 앞으로 버튼)";
+  forwardBtn.disabled = !active || active.historyIndex < 0 || active.historyIndex >= active.history.length - 1;
+  forwardBtn.appendChild(createIcon("arrow-right", 15));
+  forwardBtn.addEventListener("click", () => {
+    if (active) void goHistoryStep(active.id, 1);
+  });
+  left.appendChild(forwardBtn);
+
   const upBtn = document.createElement("button");
   upBtn.type = "button";
   upBtn.className = "wfb-tool-btn";
-  upBtn.title = "상위 폴더로 이동 (Backspace)";
+  upBtn.title = "상위 폴더로 이동 (Alt+↑ 또는 Backspace)";
   upBtn.disabled = !active?.snapshot?.parentPath;
-  upBtn.appendChild(createIcon("arrow-left", 15));
+  upBtn.appendChild(createIcon("arrow-up", 15));
   upBtn.addEventListener("click", () => {
     const parent = active?.snapshot?.parentPath;
     if (active && parent) void navigateTab(active.id, parent);
@@ -1313,22 +1335,21 @@ function renderToolbar(): void {
   });
   right.appendChild(bulkSizeBtn);
 
-  if (state.columnWidth !== DEFAULT_COLUMN_WIDTH) {
-    const colWidthBtn = document.createElement("button");
-    colWidthBtn.type = "button";
-    colWidthBtn.className = "wfb-tool-btn is-active";
-    colWidthBtn.title = "열 너비 260px로 초기화";
-    colWidthBtn.appendChild(createIcon("move-horizontal", 13));
-    const wText = document.createElement("span");
-    wText.textContent = `${state.columnWidth}`;
-    colWidthBtn.appendChild(wText);
-    colWidthBtn.addEventListener("click", () => {
-      state.columnWidth = DEFAULT_COLUMN_WIDTH;
-      scheduleSave(state);
-      renderAll();
-    });
-    right.appendChild(colWidthBtn);
-  }
+  // [ID 4.1.7] Flow 열 N분할 스냅 토글 <-> 자유 열 너비 단순 토글 버튼 (옵시디언 원본 스타일)
+  const splitSnapBtn = document.createElement("button");
+  splitSnapBtn.type = "button";
+  splitSnapBtn.className = `wfb-tool-btn${state.flowSplitMode ? " is-active" : ""}`;
+  splitSnapBtn.title = state.flowSplitMode
+    ? `열 분할 스냅 (${state.flowCols}분할) — 클릭하여 자유 너비로 전환`
+    : "자유 열 너비 — 클릭하여 N분할 스냅으로 전환";
+  splitSnapBtn.appendChild(createIcon("columns-3", 15));
+  splitSnapBtn.addEventListener("click", () => {
+    state.flowSplitMode = !state.flowSplitMode;
+    scheduleSave(state);
+    showToast(state.flowSplitMode ? `열 분할 스냅 (${state.flowCols}분할)` : "자유 열 너비 모드");
+    renderAll();
+  });
+  right.appendChild(splitSnapBtn);
 
   const dateBtn = document.createElement("button");
   dateBtn.type = "button";
@@ -1528,6 +1549,11 @@ function createBoardCallbacks(): FlowBoardCallbacks {
       scheduleSave(state);
       renderToolbar();
     },
+    onFlowColsChange: (cols) => {
+      state.flowCols = cols;
+      scheduleSave(state);
+      renderToolbar();
+    },
     onTogglePinItem: (parentPath, itemPath) => {
       togglePinItem(parentPath, itemPath);
     },
@@ -1706,9 +1732,43 @@ function toggleCardCollapse(cardPath: string): void {
   }
 }
 
-async function navigateTab(tabId: string, rootPath: string, titleOverride?: string): Promise<void> {
+// [ID 3.11] 탭별 독립 뒤로/앞으로 이동 (경로 삭제 시 현재 화면 유지 + 토스트 안내)
+async function goHistoryStep(tabId: string, delta: -1 | 1): Promise<void> {
   const tab = state.tabs.find((t) => t.id === tabId);
   if (!tab) return;
+  const nextIdx = tab.historyIndex + delta;
+  if (nextIdx < 0 || nextIdx >= tab.history.length) return;
+  const targetPath = tab.history[nextIdx];
+  try {
+    await resolveNavigationPath(targetPath);
+  } catch {
+    showToast(`경로를 찾을 수 없습니다: ${targetPath}`);
+    return;
+  }
+  tab.historyIndex = nextIdx;
+  await navigateTab(tab.id, targetPath, undefined, { recordHistory: false });
+}
+
+async function navigateTab(
+  tabId: string,
+  rootPath: string,
+  titleOverride?: string,
+  options?: { recordHistory?: boolean },
+): Promise<void> {
+  const tab = state.tabs.find((t) => t.id === tabId);
+  if (!tab) return;
+
+  if (options?.recordHistory !== false) {
+    const curHistPath = tab.historyIndex >= 0 ? tab.history[tab.historyIndex] : null;
+    if (!curHistPath || normalizePathKey(curHistPath) !== normalizePathKey(rootPath)) {
+      tab.history = tab.history.slice(0, tab.historyIndex + 1);
+      tab.history.push(rootPath);
+      if (tab.history.length > 100) {
+        tab.history.shift();
+      }
+      tab.historyIndex = tab.history.length - 1;
+    }
+  }
 
   tab.rootPath = rootPath;
   if (titleOverride) tab.title = titleOverride;
@@ -2066,6 +2126,14 @@ async function bootstrap(): Promise<void> {
       if (paths.length > 0) {
         void performMoveItems(paths, targetCard.path);
       }
+    },
+    onGoBack: () => {
+      const active = getActiveTab(state);
+      if (active) void goHistoryStep(active.id, -1);
+    },
+    onGoForward: () => {
+      const active = getActiveTab(state);
+      if (active) void goHistoryStep(active.id, 1);
     },
     onGoParent: () => {
       const active = getActiveTab(state);

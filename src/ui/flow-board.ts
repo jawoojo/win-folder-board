@@ -1,8 +1,11 @@
 import type { AppState, FlatCardRow } from "../state/store";
 import {
   DEFAULT_COLUMN_WIDTH,
+  DEFAULT_FLOW_COLS,
+  FLOW_SPLIT_MIN_COL_WIDTH,
   MAX_COLUMN_WIDTH,
   MIN_COLUMN_WIDTH,
+  MIN_FLOW_COLS,
   ROW_HEIGHT_PX,
   cardWindowKey,
   flattenCardRows,
@@ -26,6 +29,144 @@ const CARD_WHEEL_RESET_MS = 180;
 
 const cardWheelAccum = new Map<string, number>();
 const cardWheelTimers = new Map<string, number>();
+
+// [ID 4.1.8] 페인별 초슬림 2.5px 미니 세로 스크롤바 상태 (원본 fb-flow-vscroll-indicator 계승)
+interface PaneVScrollState {
+  activeCardPath: string | null;
+  lastColX: number | null;
+  hoveredCardPath: string | null;
+  fadeTimer: number | null;
+}
+
+const paneVScrollStates = new WeakMap<HTMLElement, PaneVScrollState>();
+
+function getPaneVScrollState(pane: HTMLElement): PaneVScrollState {
+  let st = paneVScrollStates.get(pane);
+  if (!st) {
+    st = { activeCardPath: null, lastColX: null, hoveredCardPath: null, fadeTimer: null };
+    paneVScrollStates.set(pane, st);
+  }
+  return st;
+}
+
+function hideFlowVertIndicator(pane: HTMLElement): void {
+  const st = getPaneVScrollState(pane);
+  if (st.fadeTimer !== null) {
+    window.clearTimeout(st.fadeTimer);
+    st.fadeTimer = null;
+  }
+  st.activeCardPath = null;
+  st.lastColX = null;
+  const el = pane.querySelector<HTMLElement>(".wfb-vscroll-indicator");
+  el?.classList.remove("is-visible", "is-active");
+}
+
+function showFlowVertIndicator(
+  pane: HTMLElement,
+  cardEl: HTMLElement,
+  card: FolderCard,
+  tab: TabState,
+  paneHeight: number,
+  state: AppState,
+  isActiveScroll: boolean,
+): void {
+  const indicator = pane.querySelector<HTMLElement>(".wfb-vscroll-indicator");
+  if (!indicator) return;
+
+  const flatRows = flattenCardRows(state, card);
+  const limit = computeCardRowLimit(getCardSizeConfig(state, card.path), paneHeight);
+  if (!Number.isFinite(limit) || flatRows.length <= limit) {
+    const st = getPaneVScrollState(pane);
+    if (st.activeCardPath === card.path) hideFlowVertIndicator(pane);
+    return;
+  }
+
+  const rows = Array.from(cardEl.querySelectorAll<HTMLElement>(".wfb-row"));
+  if (rows.length === 0) return;
+
+  const paneRect = pane.getBoundingClientRect();
+  const scrollL = pane.scrollLeft;
+  const scrollT = pane.scrollTop;
+
+  // 다단(column-fill: auto)으로 갈라진 행들을 열 단위 세그먼트로 묶어 열을 넘나드는 트랙 계산
+  const segments: Array<{ left: number; right: number; top: number; bottom: number; height: number }> = [];
+  for (const row of rows) {
+    const r = row.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    const prev = segments[segments.length - 1];
+    if (prev && Math.abs(r.left - prev.left) <= 18) {
+      prev.top = Math.min(prev.top, r.top);
+      prev.bottom = Math.max(prev.bottom, r.bottom);
+      prev.right = Math.max(prev.right, r.right);
+      prev.height = prev.bottom - prev.top;
+    } else {
+      segments.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height });
+    }
+  }
+  if (segments.length === 0) return;
+
+  const totalTrackLen = segments.reduce((sum, s) => sum + s.height, 0);
+  const winKey = cardWindowKey(tab.id, card.path);
+  const maxOffset = Math.max(1, flatRows.length - limit);
+  const offset = Math.max(0, Math.min(maxOffset, state.cardWindowOffsets.get(winKey) ?? 0));
+  const ratio = offset / maxOffset;
+
+  const thumbH = Math.min(30, Math.max(18, Math.round(totalTrackLen * 0.16)));
+  let remaining = ratio * totalTrackLen;
+  let targetSeg = segments[segments.length - 1];
+  for (const seg of segments) {
+    if (remaining <= seg.height || seg === targetSeg) {
+      targetSeg = seg;
+      break;
+    }
+    remaining -= seg.height;
+  }
+
+  const localT = targetSeg.height > 0 ? Math.max(0, Math.min(1, remaining / targetSeg.height)) : 0;
+  const clampedThumbH = Math.min(thumbH, Math.max(12, Math.round(targetSeg.height - 2)));
+  const x = Math.round(targetSeg.right - paneRect.left + scrollL + 2);
+  const y = Math.round(
+    targetSeg.top - paneRect.top + scrollT + localT * Math.max(0, targetSeg.height - clampedThumbH),
+  );
+
+  const st = getPaneVScrollState(pane);
+  const wasVisible = indicator.classList.contains("is-visible");
+  const jumpedColumn =
+    !wasVisible ||
+    st.activeCardPath !== card.path ||
+    st.lastColX === null ||
+    Math.abs(x - st.lastColX) > 20;
+
+  st.activeCardPath = card.path;
+  st.lastColX = x;
+  indicator.style.height = `${clampedThumbH}px`;
+
+  if (jumpedColumn) {
+    indicator.style.transition = "none";
+    indicator.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    void indicator.offsetHeight;
+    indicator.style.transition = "";
+  } else {
+    indicator.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  }
+
+  indicator.classList.add("is-visible");
+  indicator.classList.toggle("is-active", isActiveScroll);
+
+  if (st.fadeTimer !== null) {
+    window.clearTimeout(st.fadeTimer);
+    st.fadeTimer = null;
+  }
+  if (isActiveScroll) {
+    st.fadeTimer = window.setTimeout(() => {
+      st.fadeTimer = null;
+      indicator.classList.remove("is-active");
+      if (st.hoveredCardPath !== card.path) {
+        hideFlowVertIndicator(pane);
+      }
+    }, 850);
+  }
+}
 
 export interface ContextMenuTarget {
   kind: "row" | "card" | "empty";
@@ -53,6 +194,7 @@ export interface FlowBoardCallbacks {
   ) => void;
   onUpdateCardSize: (cardPath: string, config: CardSizeConfig) => void;
   onColumnWidthChange: (width: number) => void;
+  onFlowColsChange: (cols: number) => void;
   onTogglePinItem: (parentPath: string, itemPath: string) => void;
   onCommitInlineRename: (oldPath: string, newName: string) => void;
   onCancelInlineRename: () => void;
@@ -131,6 +273,65 @@ function restoreScrollWithTrailingSlack(
   pane.scrollLeft = savedScrollLeft;
 }
 
+let paneResizeObserver: ResizeObserver | null = null;
+const paneObservedWidths = new WeakMap<HTMLElement, number>();
+let resizeBadgeEl: HTMLElement | null = null;
+
+function showResizeBadge(text: string, clientX: number, clientY: number): void {
+  if (!resizeBadgeEl) {
+    resizeBadgeEl = document.createElement("div");
+    resizeBadgeEl.className = "wfb-resize-badge";
+    document.body.appendChild(resizeBadgeEl);
+  }
+  resizeBadgeEl.textContent = text;
+  const x = Math.min(window.innerWidth - 84, Math.max(8, clientX + 14));
+  const y = Math.min(window.innerHeight - 36, Math.max(8, clientY - 14));
+  resizeBadgeEl.style.left = `${x}px`;
+  resizeBadgeEl.style.top = `${y}px`;
+}
+
+function hideResizeBadge(): void {
+  if (resizeBadgeEl) {
+    resizeBadgeEl.remove();
+    resizeBadgeEl = null;
+  }
+}
+
+// [ID 4.1.7] Flow 열 N분할 스냅 계산 (원본 플러그인 [ID 6.5.108] 계승: Math.floor로 우측 끝 열 밀림 방지)
+export function getPaneAvailWidth(pane: HTMLElement): number {
+  return Math.max(FLOW_SPLIT_MIN_COL_WIDTH, pane.clientWidth - PANE_PADDING_LEFT * 2);
+}
+
+export function getFlowSplitMaxCols(availW: number): number {
+  return Math.max(
+    MIN_FLOW_COLS,
+    Math.floor((availW + FLOW_COLUMN_GAP) / (FLOW_SPLIT_MIN_COL_WIDTH + FLOW_COLUMN_GAP)),
+  );
+}
+
+export function getEffectiveFlowCols(state: AppState, availW: number): number {
+  const pref = Math.max(MIN_FLOW_COLS, Math.round(state.flowCols || DEFAULT_FLOW_COLS));
+  return Math.max(MIN_FLOW_COLS, Math.min(pref, getFlowSplitMaxCols(availW)));
+}
+
+export function getEffectiveFlowColWidth(state: AppState, pane: HTMLElement): number {
+  if (!state.flowSplitMode) {
+    return Math.max(MIN_COLUMN_WIDTH, Math.min(MAX_COLUMN_WIDTH, Math.round(state.columnWidth)));
+  }
+  const availW = getPaneAvailWidth(pane);
+  const cols = getEffectiveFlowCols(state, availW);
+  return Math.max(
+    FLOW_SPLIT_MIN_COL_WIDTH,
+    Math.floor((availW - (cols - 1) * FLOW_COLUMN_GAP) / cols),
+  );
+}
+
+function applyPaneColumnWidth(pane: HTMLElement, state: AppState): number {
+  const colW = getEffectiveFlowColWidth(state, pane);
+  pane.style.setProperty("--flow-col-width", `${colW}px`);
+  return colW;
+}
+
 // [ID 4.1] Flow 단일 2D 보드 렌더러 (순수 좌우 가로 스크롤 + 다단 연속 이어짐 + 가상 윈도우 스크롤)
 export function renderBoardPanes(container: HTMLElement, state: AppState, cb: FlowBoardCallbacks): void {
   const prevPaneState = new Map<string, { scrollLeft: number; rootPath: string }>();
@@ -144,32 +345,57 @@ export function renderBoardPanes(container: HTMLElement, state: AppState, cb: Fl
     }
   });
 
+  if (paneResizeObserver) {
+    paneResizeObserver.disconnect();
+    paneResizeObserver = null;
+  }
+
   const paneHeight = container.clientHeight || window.innerHeight - 100;
 
   container.textContent = "";
   container.classList.toggle("is-split", state.splitEnabled);
   container.style.setProperty("--flow-col-width", `${state.columnWidth}px`);
 
+  const renderedPanes: HTMLElement[] = [];
+
+  const mountPane = (tab: TabState, isPrimary: boolean) => {
+    const pane = renderSinglePane(tab, isPrimary, paneHeight, state, cb);
+    container.appendChild(pane);
+    applyPaneColumnWidth(pane, state);
+    paneObservedWidths.set(pane, Math.round(pane.clientWidth));
+    const prev = prevPaneState.get(tab.id);
+    if (prev) {
+      restoreScrollWithTrailingSlack(pane, prev.scrollLeft, prev.rootPath === tab.rootPath);
+    }
+    renderedPanes.push(pane);
+    requestAnimationFrame(() => rebuildColumnResizers(pane, container, state, cb));
+  };
+
   const primary = getActiveTab(state);
   if (primary) {
-    const pane = renderSinglePane(primary, true, paneHeight, state, cb);
-    container.appendChild(pane);
-    const prev = prevPaneState.get(primary.id);
-    if (prev) {
-      restoreScrollWithTrailingSlack(pane, prev.scrollLeft, prev.rootPath === primary.rootPath);
-    }
-    requestAnimationFrame(() => rebuildColumnResizers(pane, container, state, cb));
+    mountPane(primary, true);
   }
 
   const secondary = getSecondaryTab(state);
   if (state.splitEnabled && secondary) {
-    const pane = renderSinglePane(secondary, false, paneHeight, state, cb);
-    container.appendChild(pane);
-    const prev = prevPaneState.get(secondary.id);
-    if (prev) {
-      restoreScrollWithTrailingSlack(pane, prev.scrollLeft, prev.rootPath === secondary.rootPath);
+    mountPane(secondary, false);
+  }
+
+  // [ID 4.1.7] 창 크기·사이드바·2분할 탭 폭 변화 시 각 페인의 N분할 열 폭 및 리사이저 즉시 재동기화
+  if (renderedPanes.length > 0 && typeof ResizeObserver !== "undefined") {
+    paneResizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const pane = entry.target as HTMLElement;
+        const nextW = Math.round(pane.clientWidth);
+        if (nextW <= 0 || paneObservedWidths.get(pane) === nextW) continue;
+        paneObservedWidths.set(pane, nextW);
+        applyPaneColumnWidth(pane, state);
+        rebuildColumnResizers(pane, container, state, cb);
+      }
+    });
+    for (const pane of renderedPanes) {
+      paneResizeObserver.observe(pane);
     }
-    requestAnimationFrame(() => rebuildColumnResizers(pane, container, state, cb));
   }
 }
 
@@ -311,10 +537,15 @@ function renderSinglePane(
   resizersOverlay.className = "wfb-col-resizers";
   pane.appendChild(resizersOverlay);
 
+  const vscrollIndicator = document.createElement("div");
+  vscrollIndicator.className = "wfb-vscroll-indicator";
+  vscrollIndicator.setAttribute("aria-hidden", "true");
+  pane.appendChild(vscrollIndicator);
+
   return pane;
 }
 
-// [ID 4.1.1] 열 경계선마다 투명 리사이즈 바 오버레이 배치
+// [ID 4.1.1 / 4.1.7] 열 경계선 투명 리사이즈 바 오버레이 (N분할 스냅 & 자유 너비 양방향 지원)
 function rebuildColumnResizers(
   pane: HTMLElement,
   panesContainer: HTMLElement,
@@ -325,32 +556,107 @@ function rebuildColumnResizers(
   if (!overlay) return;
   overlay.textContent = "";
 
-  const colW = state.columnWidth;
+  const colW = applyPaneColumnWidth(pane, state);
   const pitch = colW + FLOW_COLUMN_GAP;
   const totalWidth = measureActualCardsRightEdge(pane);
   const colCount = Math.max(1, Math.min(40, Math.ceil((totalWidth - PANE_PADDING_LEFT) / pitch)));
+
+  const syncAllPanesWidth = () => {
+    panesContainer.querySelectorAll<HTMLElement>(".wfb-pane").forEach((p) => {
+      applyPaneColumnWidth(p, state);
+    });
+  };
 
   for (let col = 0; col < colCount; col++) {
     const bar = document.createElement("div");
     bar.className = "wfb-col-resizer";
     bar.style.left = `${Math.round(PANE_PADDING_LEFT + col * pitch + colW)}px`;
-    bar.title = "좌우 드래그로 열 너비 조절 (더블클릭 260px 초기화)";
+    bar.title = state.flowSplitMode
+      ? "좌우 드래그로 열 분할 수 조절 (더블클릭 4분할 초기화)"
+      : "좌우 드래그로 열 너비 조절 (더블클릭 260px 초기화)";
 
     bar.addEventListener("dblclick", (e) => {
       e.stopPropagation();
-      state.columnWidth = DEFAULT_COLUMN_WIDTH;
-      panesContainer.style.setProperty("--flow-col-width", `${DEFAULT_COLUMN_WIDTH}px`);
-      cb.onColumnWidthChange(DEFAULT_COLUMN_WIDTH);
-      requestAnimationFrame(() => rebuildColumnResizers(pane, panesContainer, state, cb));
+      if (state.flowSplitMode) {
+        state.flowCols = DEFAULT_FLOW_COLS;
+        syncAllPanesWidth();
+        cb.onFlowColsChange(DEFAULT_FLOW_COLS);
+      } else {
+        state.columnWidth = DEFAULT_COLUMN_WIDTH;
+        panesContainer.style.setProperty("--flow-col-width", `${DEFAULT_COLUMN_WIDTH}px`);
+        syncAllPanesWidth();
+        cb.onColumnWidthChange(DEFAULT_COLUMN_WIDTH);
+      }
+      requestAnimationFrame(() => {
+        panesContainer.querySelectorAll<HTMLElement>(".wfb-pane").forEach((p) => {
+          rebuildColumnResizers(p, panesContainer, state, cb);
+        });
+      });
     });
 
     bar.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
       const startX = e.clientX;
+      document.body.classList.add("is-col-resizing");
+
+      if (state.flowSplitMode) {
+        // [ID 4.1.7] N분할 스냅 드래그 (원본 [ID 6.5.108] visualK 보정 + 플로팅 배지)
+        const startAvailW = getPaneAvailWidth(pane);
+        const maxCols = getFlowSplitMaxCols(startAvailW);
+        const startCols = getEffectiveFlowCols(state, startAvailW);
+        const startColW = getEffectiveFlowColWidth(state, pane);
+        const handleLeft = PANE_PADDING_LEFT + (col + 1) * startColW + col * FLOW_COLUMN_GAP;
+        const visualK = Math.max(
+          1,
+          Math.min(startCols, Math.round((handleLeft - pane.scrollLeft) / (startColW + FLOW_COLUMN_GAP))),
+        );
+
+        let latestCols = startCols;
+        showResizeBadge(`${latestCols}분할`, e.clientX, e.clientY);
+
+        const onMove = (moveEvent: MouseEvent) => {
+          const dx = moveEvent.clientX - startX;
+          const desiredW = Math.max(FLOW_SPLIT_MIN_COL_WIDTH, startColW + dx / visualK);
+          const nextCols = Math.max(
+            MIN_FLOW_COLS,
+            Math.min(maxCols, Math.round((startAvailW + FLOW_COLUMN_GAP) / (desiredW + FLOW_COLUMN_GAP))),
+          );
+          if (nextCols !== latestCols) {
+            latestCols = nextCols;
+            state.flowCols = latestCols;
+            syncAllPanesWidth();
+            const nextColW = getEffectiveFlowColWidth(state, pane);
+            overlay.querySelectorAll<HTMLElement>(".wfb-col-resizer").forEach((b, idx) => {
+              b.style.left = `${Math.round(PANE_PADDING_LEFT + idx * (nextColW + FLOW_COLUMN_GAP) + nextColW)}px`;
+            });
+          }
+          showResizeBadge(`${latestCols}분할`, moveEvent.clientX, moveEvent.clientY);
+        };
+
+        const onUp = () => {
+          document.body.classList.remove("is-col-resizing");
+          hideResizeBadge();
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+          state.flowCols = latestCols;
+          cb.onFlowColsChange(latestCols);
+          requestAnimationFrame(() => {
+            panesContainer.querySelectorAll<HTMLElement>(".wfb-pane").forEach((p) => {
+              rebuildColumnResizers(p, panesContainer, state, cb);
+            });
+          });
+        };
+
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+        return;
+      }
+
       const startWidth = state.columnWidth;
       const divisor = Math.max(1, col + 1);
-      document.body.classList.add("is-col-resizing");
+      showResizeBadge(`${startWidth}px`, e.clientX, e.clientY);
 
       const onMove = (moveEvent: MouseEvent) => {
         const deltaPerCol = (moveEvent.clientX - startX) / divisor;
@@ -360,17 +666,24 @@ function rebuildColumnResizers(
         );
         state.columnWidth = next;
         panesContainer.style.setProperty("--flow-col-width", `${next}px`);
+        syncAllPanesWidth();
         overlay.querySelectorAll<HTMLElement>(".wfb-col-resizer").forEach((b, idx) => {
           b.style.left = `${Math.round(PANE_PADDING_LEFT + idx * (next + FLOW_COLUMN_GAP) + next)}px`;
         });
+        showResizeBadge(`${next}px`, moveEvent.clientX, moveEvent.clientY);
       };
 
       const onUp = () => {
         document.body.classList.remove("is-col-resizing");
+        hideResizeBadge();
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
         cb.onColumnWidthChange(state.columnWidth);
-        requestAnimationFrame(() => rebuildColumnResizers(pane, panesContainer, state, cb));
+        requestAnimationFrame(() => {
+          panesContainer.querySelectorAll<HTMLElement>(".wfb-pane").forEach((p) => {
+            rebuildColumnResizers(p, panesContainer, state, cb);
+          });
+        });
       };
 
       window.addEventListener("mousemove", onMove);
@@ -403,13 +716,14 @@ export function scrollCardWindowInPlace(
   if (nextOffset === curOffset) return false;
 
   state.cardWindowOffsets.set(key, nextOffset);
+  cardEl.dataset.hasMore = nextOffset + limit < flatRows.length ? "true" : "false";
   const bodyEl = cardEl.querySelector<HTMLElement>(".wfb-card-body");
   if (bodyEl) {
     populateCardBody(bodyEl, flatRows, nextOffset, limit, sizeCfg, card.path, tab, state, cb);
   }
-  const badgeEl = cardEl.querySelector<HTMLElement>(".wfb-card-window-badge");
-  if (badgeEl) {
-    badgeEl.textContent = `${nextOffset + 1}-${Math.min(flatRows.length, nextOffset + limit)}/${flatRows.length}`;
+  const pane = cardEl.closest<HTMLElement>(".wfb-pane");
+  if (pane) {
+    showFlowVertIndicator(pane, cardEl, card, tab, paneHeight, state, true);
   }
   return true;
 }
@@ -503,6 +817,8 @@ function renderCard(
     state.cardWindowOffsets.set(winKey, offset);
   }
 
+  const hasMoreBelow = isWindowed && offset + limit < flatRows.length;
+
   const section = document.createElement("article");
   section.className =
     `wfb-card${isFocused ? " is-focused" : ""}${card.isRootFiles ? " is-root-card" : ""}` +
@@ -514,6 +830,26 @@ function renderCard(
   section.dataset.cardIndex = String(cardIndex);
   section.dataset.isRootFiles = card.isRootFiles ? "1" : "0";
   section.dataset.windowed = isWindowed ? "true" : "false";
+  section.dataset.hasMore = hasMoreBelow ? "true" : "false";
+
+  // [ID 4.1.8] 가상 윈도우 카드 호버 시 초슬림 2.5px 미니 세로 스크롤바 표시
+  if (isWindowed) {
+    section.addEventListener("mouseenter", () => {
+      const pane = section.closest<HTMLElement>(".wfb-pane");
+      if (!pane) return;
+      getPaneVScrollState(pane).hoveredCardPath = card.path;
+      showFlowVertIndicator(pane, section, card, tab, pane.clientHeight || paneHeight, state, false);
+    });
+    section.addEventListener("mouseleave", () => {
+      const pane = section.closest<HTMLElement>(".wfb-pane");
+      if (!pane) return;
+      const st = getPaneVScrollState(pane);
+      if (st.hoveredCardPath === card.path) st.hoveredCardPath = null;
+      if (st.activeCardPath === card.path && st.fadeTimer === null) {
+        hideFlowVertIndicator(pane);
+      }
+    });
+  }
 
   // [ID 6.3] 카드 빈 영역/헤더 우클릭 컨텍스트 메뉴
   section.addEventListener("contextmenu", (e) => {
@@ -563,17 +899,11 @@ function renderCard(
       header.appendChild(lockBadge);
     }
 
-    if (isWindowed) {
-      const winBadge = document.createElement("span");
-      winBadge.className = "wfb-card-window-badge";
-      winBadge.textContent = `${offset + 1}-${Math.min(flatRows.length, offset + limit)}/${flatRows.length}`;
-      header.appendChild(winBadge);
-    } else {
-      const count = document.createElement("span");
-      count.className = "wfb-card-count";
-      count.textContent = String(card.totalCount);
-      header.appendChild(count);
-    }
+    const count = document.createElement("span");
+    count.className = "wfb-card-count";
+    count.textContent = String(card.totalCount);
+    if (isWindowed) count.title = "마우스 휠로 카드 내부 스크롤 (Shift+휠: 보드 가로 스크롤)";
+    header.appendChild(count);
 
     section.appendChild(header);
   } else {
@@ -610,18 +940,11 @@ function renderCard(
       header.appendChild(lockBadge);
     }
 
-    if (isWindowed) {
-      const winBadge = document.createElement("span");
-      winBadge.className = "wfb-card-window-badge";
-      winBadge.textContent = `${offset + 1}-${Math.min(flatRows.length, offset + limit)}/${flatRows.length}`;
-      winBadge.title = "카드 위에서 마우스 휠로 내부 스크롤 (Shift+휠: 보드 가로 스크롤)";
-      header.appendChild(winBadge);
-    } else {
-      const count = document.createElement("span");
-      count.className = "wfb-card-count";
-      count.textContent = String(card.totalCount);
-      header.appendChild(count);
-    }
+    const count = document.createElement("span");
+    count.className = "wfb-card-count";
+    count.textContent = String(card.totalCount);
+    if (isWindowed) count.title = "마우스 휠로 카드 내부 스크롤 (Shift+휠: 보드 가로 스크롤)";
+    header.appendChild(count);
 
     const enterBtn = document.createElement("button");
     enterBtn.type = "button";
@@ -709,6 +1032,15 @@ function renderCardFooter(
 ): HTMLElement {
   const footer = document.createElement("div");
   footer.className = "wfb-card-footer";
+
+  // [ID 4.1.8] 아래에 스크롤할 항목이 남아 있을 때만 평소 표시되는 무간섭 가로 점 3개(···)
+  const moreDots = document.createElement("span");
+  moreDots.className = "wfb-more-dots";
+  moreDots.setAttribute("aria-hidden", "true");
+  moreDots.appendChild(document.createElement("span"));
+  moreDots.appendChild(document.createElement("span"));
+  moreDots.appendChild(document.createElement("span"));
+  footer.appendChild(moreDots);
 
   const presets: Array<{ id: CardSizePreset; label: string; title: string }> = [
     { id: "s", label: "소", title: "소 (4줄)" },

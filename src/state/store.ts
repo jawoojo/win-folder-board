@@ -10,10 +10,13 @@ import type {
   ThemeMode,
 } from "../types";
 
-// [ID 4.1.1] Flow 열 너비 기본값 및 허용 범위 (픽셀 단위 자유 드래그 조절)
+// [ID 4.1.1] Flow 열 너비 기본값 및 허용 범위 (자유 너비 & N분할 스냅 공용)
 export const DEFAULT_COLUMN_WIDTH = 260;
 export const MIN_COLUMN_WIDTH = 180;
 export const MAX_COLUMN_WIDTH = 520;
+export const DEFAULT_FLOW_COLS = 4;
+export const MIN_FLOW_COLS = 1;
+export const FLOW_SPLIT_MIN_COL_WIDTH = 160;
 export const ROW_HEIGHT_PX = 25;
 // [ID 6.1.1] 직속 파일 카드 자유 순서 배치용 가상 키 (실제 폴더 경로와 충돌 방지 + GC 보호 대상)
 export const ROOT_FILES_ORDER_KEY = "__ROOT_FILES__";
@@ -89,8 +92,10 @@ export interface AppState {
   showCardBorders: boolean;
   // [ID 6.1] 파일 기본 정렬 모드 (기본값: 최근 수정순)
   fileSortMode: FileSortMode;
-  // [ID 4.1.1] Flow 열 너비(px)
+  // [ID 4.1.1] Flow 열 너비(px) 및 N분할 스냅 모드(원본 플러그인 [ID 6.5.108] 계승)
   columnWidth: number;
+  flowSplitMode: boolean;
+  flowCols: number;
   // [ID 6.1] 루트별 폴더 카드 자유 순서 (rootPath -> cardPath[])
   folderOrder: Map<string, string[]>;
   // [ID 4.1.2] 카드별 크기 프리셋 + 높이 강제 고정 설정 (cardPath -> config)
@@ -143,6 +148,8 @@ export function createTab(rootPath: string, title: string, pinned = false): TabS
     error: null,
     focusedCardPath: null,
     focusedItemPath: null,
+    history: [],
+    historyIndex: -1,
   };
 }
 
@@ -162,6 +169,8 @@ export function createInitialState(): AppState {
     showCardBorders: true,
     fileSortMode: "modified",
     columnWidth: DEFAULT_COLUMN_WIDTH,
+    flowSplitMode: true,
+    flowCols: DEFAULT_FLOW_COLS,
     folderOrder: new Map(),
     cardSizes: new Map(),
     pinnedItems: new Map(),

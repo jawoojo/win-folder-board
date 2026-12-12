@@ -36,10 +36,12 @@ export interface KeyboardActions {
   onNewFolder: () => void;
   onTrashSelected: () => void;
   onBulkFoldSubfolders: (expand: boolean) => void;
-  onStepCarry: (direction: CarryDirection) => void;
+  onStepCarry?: (direction: CarryDirection) => void;
   onCommitCarry: () => void;
   onCancelCarry: () => void;
   onMoveSelectedToCardIndex: (idx: number) => void;
+  onGoBack: () => void;
+  onGoForward: () => void;
   onGoParent: () => void;
   onRefresh: () => void;
   onToggleSidebar: () => void;
@@ -203,6 +205,22 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
   window.addEventListener("blur", () => {
     if (state.carry) {
       actions.onCancelCarry();
+    }
+  });
+
+  // [ID 3.11] 마우스 측면 뒤로/앞으로 버튼(Button 3 / 4) -> Windows 탐색기·브라우저와 동일 동작
+  window.addEventListener("mousedown", (e) => {
+    if (e.button === 3 || e.button === 4) {
+      e.preventDefault();
+    }
+  });
+  window.addEventListener("mouseup", (e) => {
+    if (e.button === 3) {
+      e.preventDefault();
+      actions.onGoBack();
+    } else if (e.button === 4) {
+      e.preventDefault();
+      actions.onGoForward();
     }
   });
 
@@ -388,21 +406,21 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 6.7] Alt + 방향키 -> 항목 들고 이동 (↑/↓ 폴더 순회 · ←/→ 2D 열 이동, Alt 떼면 드롭)
-    if (
-      !mod &&
-      e.altKey &&
-      !e.shiftKey &&
-      (e.code === "ArrowLeft" || e.code === "ArrowRight" || e.code === "ArrowUp" || e.code === "ArrowDown")
-    ) {
+    // [ID 3.11] Windows 탐색기 기본 단축키: Alt+← 뒤로 · Alt+→ 앞으로 · Alt+↑ 상위 폴더
+    // -> Carry 모드 로직은 보존하되, 탐색기 본연의 이동 단축키를 최우선 배치
+    if (!mod && e.altKey && !e.shiftKey && e.code === "ArrowLeft") {
       e.preventDefault();
-      const dirMap: Record<string, CarryDirection> = {
-        ArrowLeft: "left",
-        ArrowRight: "right",
-        ArrowUp: "up",
-        ArrowDown: "down",
-      };
-      actions.onStepCarry(dirMap[e.code]);
+      actions.onGoBack();
+      return;
+    }
+    if (!mod && e.altKey && !e.shiftKey && e.code === "ArrowRight") {
+      e.preventDefault();
+      actions.onGoForward();
+      return;
+    }
+    if (!mod && e.altKey && !e.shiftKey && e.code === "ArrowUp") {
+      e.preventDefault();
+      actions.onGoParent();
       return;
     }
 
