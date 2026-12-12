@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
@@ -7,8 +8,11 @@ use std::process::Command;
 use std::sync::{OnceLock, RwLock};
 
 use base64::Engine as _;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{BOOL, GlobalFree, HANDLE, HGLOBAL, HWND, POINT};
+use windows::core::{HRESULT, PCWSTR, implement};
+use windows::Win32::Foundation::{
+    BOOL, COLORREF, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
+    DV_E_FORMATETC, E_NOTIMPL, GlobalFree, HANDLE, HGLOBAL, HWND, POINT, RECT, S_FALSE, S_OK,
+};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HBITMAP, HDC, ReleaseDC,
@@ -16,7 +20,11 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES,
 };
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, DVASPECT_CONTENT, FORMATETC,
+    IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC, IEnumSTATDATA, STGMEDIUM,
+    STGMEDIUM_0, TYMED_HGLOBAL,
+};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
     SetClipboardData,
@@ -24,12 +32,21 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock,
 };
-use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_MOVE};
-use windows::Win32::UI::Shell::{
-    DROPFILES, DragQueryFileW, HDROP, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
-    SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
+use windows::Win32::System::Ole::{
+    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
+    DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_RBUTTON, MODIFIERKEYS_FLAGS};
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::{
+    DROPFILES, DragQueryFileW, HDROP, ILClone, ILFindLastID, ILRemoveLastID, SHCreateDataObject,
+    SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
+    SHParseDisplayName,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyIcon, GWL_EXSTYLE, GetCursorPos, GetIconInfo, GetWindowLongPtrW, GetWindowRect, HICON,
+    ICONINFO, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW, WS_EX_LAYERED,
+};
 
 use crate::models::{ClipboardFilesPayload, NativeIconRequest, QuickPlace};
 use crate::platform::PlatformAdapter;
@@ -283,6 +300,382 @@ fn clear_clipboard_hdrop() -> Result<(), String> {
         EmptyClipboard().map_err(|e| format!("클립보드 비우기 실패: {e}"))?;
     }
     Ok(())
+}
+
+// =========================================================================
+// [ID 2.3] Windows OLE DoDragDrop 외부 앱 드래그 첨부 + 창 밖 반투명 처리
+// -> 카카오톡·소통메신저·한글(HWP)·브라우저·탐색기 100% 네이티브 첨부 지원
+// =========================================================================
+
+// [ID 2.3] 외부 드래그 시 창 밖 이탈 반투명화 RAII 가드 -> 드롭/취소 시 100% 원복 보장
+struct WindowTranslucencyGuard {
+    hwnd: HWND,
+    orig_ex_style: isize,
+    was_layered: bool,
+}
+
+impl WindowTranslucencyGuard {
+    fn new(hwnd: HWND) -> Self {
+        let orig_ex_style = if !hwnd.is_invalid() {
+            unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) }
+        } else {
+            0
+        };
+        let was_layered = (orig_ex_style & WS_EX_LAYERED.0 as isize) != 0;
+        Self {
+            hwnd,
+            orig_ex_style,
+            was_layered,
+        }
+    }
+
+    fn set_dimmed(&self, dimmed: bool) {
+        if self.hwnd.is_invalid() {
+            return;
+        }
+        unsafe {
+            if dimmed {
+                if !self.was_layered {
+                    let cur = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+                    if (cur & WS_EX_LAYERED.0 as isize) == 0 {
+                        SetWindowLongPtrW(
+                            self.hwnd,
+                            GWL_EXSTYLE,
+                            cur | WS_EX_LAYERED.0 as isize,
+                        );
+                    }
+                }
+                let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), 82, LWA_ALPHA);
+            } else {
+                let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), 255, LWA_ALPHA);
+                if !self.was_layered {
+                    SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, self.orig_ex_style);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for WindowTranslucencyGuard {
+    fn drop(&mut self) {
+        self.set_dimmed(false);
+    }
+}
+
+fn is_cursor_outside_window(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() {
+        return false;
+    }
+    unsafe {
+        let mut pt = POINT::default();
+        let mut rect = RECT::default();
+        if GetCursorPos(&mut pt).is_err() || GetWindowRect(hwnd, &mut rect).is_err() {
+            return false;
+        }
+        pt.x < rect.left || pt.x > rect.right || pt.y < rect.top || pt.y > rect.bottom
+    }
+}
+
+#[implement(IDropSource)]
+struct WfbDropSource {
+    hwnd: HWND,
+    orig_ex_style: isize,
+    was_layered: bool,
+    is_dimmed: Cell<bool>,
+}
+
+impl WfbDropSource {
+    fn update_window_translucency(&self) {
+        let outside = is_cursor_outside_window(self.hwnd);
+        if outside == self.is_dimmed.get() {
+            return;
+        }
+        self.is_dimmed.set(outside);
+        if self.hwnd.is_invalid() {
+            return;
+        }
+        unsafe {
+            if outside {
+                if !self.was_layered {
+                    let cur = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+                    if (cur & WS_EX_LAYERED.0 as isize) == 0 {
+                        SetWindowLongPtrW(
+                            self.hwnd,
+                            GWL_EXSTYLE,
+                            cur | WS_EX_LAYERED.0 as isize,
+                        );
+                    }
+                }
+                let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), 82, LWA_ALPHA);
+            } else {
+                let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), 255, LWA_ALPHA);
+                if !self.was_layered {
+                    SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, self.orig_ex_style);
+                }
+            }
+        }
+    }
+}
+
+impl IDropSource_Impl for WfbDropSource_Impl {
+    fn QueryContinueDrag(
+        &self,
+        fescapepressed: BOOL,
+        grfkeystate: MODIFIERKEYS_FLAGS,
+    ) -> HRESULT {
+        if fescapepressed.as_bool() || (grfkeystate.0 & MK_RBUTTON.0) != 0 {
+            return DRAGDROP_S_CANCEL;
+        }
+        if (grfkeystate.0 & MK_LBUTTON.0) == 0 {
+            return DRAGDROP_S_DROP;
+        }
+        self.update_window_translucency();
+        S_OK
+    }
+
+    fn GiveFeedback(&self, _dweffect: DROPEFFECT) -> HRESULT {
+        DRAGDROP_S_USEDEFAULTCURSORS
+    }
+}
+
+// [ID 2.3] 서로 다른 부모 폴더에 흩어진 다중 파일 드래그용 커스텀 CF_HDROP IDataObject 폴백
+#[implement(IDataObject)]
+struct HdropFallbackDataObject {
+    paths: Vec<String>,
+}
+
+impl HdropFallbackDataObject {
+    fn alloc_hdrop(&self) -> windows::core::Result<HGLOBAL> {
+        let mut wide_list: Vec<u16> = Vec::new();
+        for p in &self.paths {
+            if p.is_empty() {
+                continue;
+            }
+            wide_list.extend(OsStr::new(p).encode_wide());
+            wide_list.push(0);
+        }
+        wide_list.push(0);
+
+        let header_size = std::mem::size_of::<DROPFILES>();
+        let total_bytes = header_size + wide_list.len() * std::mem::size_of::<u16>();
+
+        unsafe {
+            let hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total_bytes)?;
+            let ptr = GlobalLock(hmem) as *mut u8;
+            if ptr.is_null() {
+                let _ = GlobalFree(hmem);
+                return Err(windows::core::Error::from(DV_E_FORMATETC));
+            }
+            let header = DROPFILES {
+                pFiles: header_size as u32,
+                pt: POINT { x: 0, y: 0 },
+                fNC: BOOL(0),
+                fWide: BOOL(1),
+            };
+            std::ptr::copy_nonoverlapping(
+                &header as *const DROPFILES as *const u8,
+                ptr,
+                header_size,
+            );
+            std::ptr::copy_nonoverlapping(
+                wide_list.as_ptr() as *const u8,
+                ptr.add(header_size),
+                wide_list.len() * std::mem::size_of::<u16>(),
+            );
+            let _ = GlobalUnlock(hmem);
+            Ok(hmem)
+        }
+    }
+
+    fn matches_hdrop(fmt: *const FORMATETC) -> bool {
+        if fmt.is_null() {
+            return false;
+        }
+        let f = unsafe { &*fmt };
+        f.cfFormat == CF_HDROP.0
+            && f.dwAspect == DVASPECT_CONTENT.0
+            && f.lindex == -1
+            && (f.tymed & TYMED_HGLOBAL.0 as u32) != 0
+    }
+}
+
+impl IDataObject_Impl for HdropFallbackDataObject_Impl {
+    fn GetData(&self, pformatetcin: *const FORMATETC) -> windows::core::Result<STGMEDIUM> {
+        if !HdropFallbackDataObject::matches_hdrop(pformatetcin) {
+            return Err(windows::core::Error::from(DV_E_FORMATETC));
+        }
+        let hmem = self.alloc_hdrop()?;
+        Ok(STGMEDIUM {
+            tymed: TYMED_HGLOBAL.0 as u32,
+            u: STGMEDIUM_0 { hGlobal: hmem },
+            pUnkForRelease: std::mem::ManuallyDrop::new(None),
+        })
+    }
+
+    fn GetDataHere(
+        &self,
+        _pformatetc: *const FORMATETC,
+        _pmedium: *mut STGMEDIUM,
+    ) -> windows::core::Result<()> {
+        Err(windows::core::Error::from(E_NOTIMPL))
+    }
+
+    fn QueryGetData(&self, pformatetc: *const FORMATETC) -> HRESULT {
+        if HdropFallbackDataObject::matches_hdrop(pformatetc) {
+            S_OK
+        } else {
+            DV_E_FORMATETC
+        }
+    }
+
+    fn GetCanonicalFormatEtc(
+        &self,
+        _pformatectin: *const FORMATETC,
+        pformatetcout: *mut FORMATETC,
+    ) -> HRESULT {
+        if !pformatetcout.is_null() {
+            unsafe {
+                (*pformatetcout).ptd = std::ptr::null_mut();
+            }
+        }
+        S_FALSE
+    }
+
+    fn SetData(
+        &self,
+        _pformatetc: *const FORMATETC,
+        _pmedium: *const STGMEDIUM,
+        _frelease: BOOL,
+    ) -> windows::core::Result<()> {
+        Err(windows::core::Error::from(E_NOTIMPL))
+    }
+
+    fn EnumFormatEtc(&self, _dwdirection: u32) -> windows::core::Result<IEnumFORMATETC> {
+        Err(windows::core::Error::from(E_NOTIMPL))
+    }
+
+    fn DAdvise(
+        &self,
+        _pformatetc: *const FORMATETC,
+        _advf: u32,
+        _padvsink: Option<&IAdviseSink>,
+    ) -> windows::core::Result<u32> {
+        Err(windows::core::Error::from(E_NOTIMPL))
+    }
+
+    fn DUnadvise(&self, _dwconnection: u32) -> windows::core::Result<()> {
+        Err(windows::core::Error::from(E_NOTIMPL))
+    }
+
+    fn EnumDAdvise(&self) -> windows::core::Result<IEnumSTATDATA> {
+        Err(windows::core::Error::from(E_NOTIMPL))
+    }
+}
+
+struct PidlGuard(*mut ITEMIDLIST);
+impl Drop for PidlGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                CoTaskMemFree(Some(self.0 as *const _));
+            }
+        }
+    }
+}
+
+// [ID 2.3] 같은 부모 폴더의 항목들은 Windows 탐색기 표준 SHCreateDataObject로 생성 (모든 셸 포맷 100% 호환)
+fn build_shell_data_object(paths: &[String]) -> Option<IDataObject> {
+    if paths.is_empty() {
+        return None;
+    }
+
+    let first_parent = Path::new(&paths[0]).parent()?;
+    let same_parent = paths
+        .iter()
+        .all(|p| Path::new(p).parent().map(|pp| pp == first_parent).unwrap_or(false));
+    if !same_parent {
+        return None;
+    }
+
+    let mut full_pidls: Vec<PidlGuard> = Vec::with_capacity(paths.len());
+    for p in paths {
+        let wide = to_wide_null(p);
+        let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+        let ok = unsafe { SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None) }.is_ok();
+        if !ok || pidl.is_null() {
+            return None;
+        }
+        full_pidls.push(PidlGuard(pidl));
+    }
+
+    let parent_clone = unsafe { ILClone(full_pidls[0].0) };
+    if parent_clone.is_null() {
+        return None;
+    }
+    let parent_guard = PidlGuard(parent_clone);
+    unsafe {
+        let _ = ILRemoveLastID(Some(parent_guard.0));
+    }
+
+    let child_ptrs: Vec<*const ITEMIDLIST> = full_pidls
+        .iter()
+        .map(|g| unsafe { ILFindLastID(g.0) as *const ITEMIDLIST })
+        .collect();
+
+    unsafe { SHCreateDataObject(Some(parent_guard.0), Some(&child_ptrs), None).ok() }
+}
+
+fn run_ole_external_drag(hwnd_raw: isize, paths: &[String]) -> Result<String, String> {
+    let valid_paths: Vec<String> = paths
+        .iter()
+        .filter(|p| !p.is_empty() && Path::new(p).exists())
+        .cloned()
+        .collect();
+    if valid_paths.is_empty() {
+        return Ok("cancel".into());
+    }
+
+    unsafe {
+        let _ = OleInitialize(None);
+    }
+
+    let data_obj: IDataObject = build_shell_data_object(&valid_paths)
+        .unwrap_or_else(|| HdropFallbackDataObject { paths: valid_paths }.into());
+
+    let hwnd = HWND(hwnd_raw as *mut _);
+    let translucency_guard = WindowTranslucencyGuard::new(hwnd);
+
+    // 창 밖으로 이미 빠져나온 상태에서 핸드오프되므로 즉시 반투명 적용
+    let initial_outside = is_cursor_outside_window(hwnd);
+    if initial_outside {
+        translucency_guard.set_dimmed(true);
+    }
+
+    let drop_source: IDropSource = WfbDropSource {
+        hwnd,
+        orig_ex_style: translucency_guard.orig_ex_style,
+        was_layered: translucency_guard.was_layered,
+        is_dimmed: Cell::new(initial_outside),
+    }
+    .into();
+
+    let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+    let mut effect = DROPEFFECT_NONE;
+    let hr = unsafe { DoDragDrop(&data_obj, &drop_source, allowed, &mut effect) };
+
+    // RAII 가드 명시적 해제로 즉시 100% 불투명 원복
+    drop(translucency_guard);
+
+    if hr == DRAGDROP_S_DROP {
+        if (effect.0 & DROPEFFECT_MOVE.0) != 0 {
+            return Ok("move".into());
+        }
+        if (effect.0 & DROPEFFECT_COPY.0) != 0 || (effect.0 & DROPEFFECT_LINK.0) != 0 {
+            return Ok("copy".into());
+        }
+    }
+
+    Ok("cancel".into())
 }
 
 // [ID 2.2] Win32 HICON -> 32x32 RGBA PNG Data URL 변환 (구형 알파=0 아이콘은 hbmMask로 투명도 복원)
@@ -568,6 +961,10 @@ impl PlatformAdapter for WindowsAdapter {
 
     fn clear_clipboard_files(&self) -> Result<(), String> {
         clear_clipboard_hdrop()
+    }
+
+    fn start_external_drag(&self, hwnd_raw: isize, paths: &[String]) -> Result<String, String> {
+        run_ole_external_drag(hwnd_raw, paths)
     }
 
     fn on_hide_to_tray(&self) {

@@ -112,6 +112,12 @@ export async function clearClipboardFiles(): Promise<void> {
   await invoke("clear_clipboard_files");
 }
 
+// [ID 2.3] 외부 앱 네이티브 드래그 아웃 (Windows OLE DoDragDrop + 창 밖 반투명)
+export async function startExternalDrag(paths: string[]): Promise<"copy" | "move" | "cancel"> {
+  if (!isTauriRuntime() || paths.length === 0) return "cancel";
+  return invoke<"copy" | "move" | "cancel">("start_external_drag", { paths });
+}
+
 export async function openItem(path: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("open_item", { path });

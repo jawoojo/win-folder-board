@@ -113,6 +113,7 @@ pub fn run() {
             commands::set_clipboard_files,
             commands::get_clipboard_files,
             commands::clear_clipboard_files,
+            commands::start_external_drag,
             commands::open_item,
             commands::reveal_item,
             commands::open_recycle_bin,

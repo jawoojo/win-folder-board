@@ -53,10 +53,10 @@ pub trait PlatformAdapter {
         Ok(())
     }
 
-    // [ID 2.3] (Phase 1 구현 예정) 외부 앱 네이티브 드래그 아웃 (Windows: OLE DoDragDrop + CF_HDROP)
-    #[allow(dead_code)]
-    fn start_external_drag(&self, _paths: &[String]) -> Result<(), String> {
-        Err("외부 드래그 아웃(OLE DoDragDrop)은 Phase 1에서 구현 예정입니다.".into())
+    // [ID 2.3] 외부 앱 네이티브 드래그 아웃 (Windows: OLE DoDragDrop + CF_HDROP + 창 밖 반투명)
+    // -> 반환값: "copy" | "move" | "cancel"
+    fn start_external_drag(&self, _hwnd_raw: isize, _paths: &[String]) -> Result<String, String> {
+        Ok("cancel".into())
     }
 
     // [ID 2.5] (Phase 2 구현 예정) OS 원본 우클릭 셸 메뉴 호출 (Windows: IContextMenu)

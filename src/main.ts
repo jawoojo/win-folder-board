@@ -17,6 +17,7 @@ import {
   resolveNavigationPath,
   revealItem,
   setClipboardFiles,
+  startExternalDrag,
   trashEntries,
   watchDirectories,
 } from "./services/ipc";
@@ -1950,6 +1951,23 @@ async function bootstrap(): Promise<void> {
         state,
         createBoardCallbacks(),
       );
+    },
+    // [ID 2.3] Windows 외부 앱(카카오톡·소통메신저·한글·탐색기) OLE DoDragDrop 첨부/이동 핸드오프
+    onStartExternalDrag: async (paths) => {
+      if (state.basecamp?.platform !== "windows" || paths.length === 0) return;
+      try {
+        const outcome = await startExternalDrag(paths);
+        if (outcome === "move") {
+          state.selectedPaths.clear();
+          state.selectionAnchorPath = null;
+          showToast(`${paths.length}개 항목 외부로 이동됨`);
+          await refreshVisibleTabs();
+        } else if (outcome === "copy") {
+          showToast(`${paths.length}개 항목 외부 앱에 첨부/복사됨`);
+        }
+      } catch (err) {
+        showToast(String(err));
+      }
     },
   });
 

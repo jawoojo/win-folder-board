@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::fs_ops;
@@ -307,6 +307,37 @@ pub fn get_clipboard_files() -> Result<Option<ClipboardFilesPayload>, String> {
 #[tauri::command]
 pub fn clear_clipboard_files() -> Result<(), String> {
     platform::current().clear_clipboard_files()
+}
+
+// [ID 2.3] 외부 앱 네이티브 드래그 아웃 (Windows: 메인 UI 스레드에서 OLE DoDragDrop + 창 밖 반투명 실행)
+#[tauri::command]
+pub async fn start_external_drag(
+    window: WebviewWindow,
+    paths: Vec<String>,
+) -> Result<String, String> {
+    if paths.is_empty() {
+        return Ok("cancel".into());
+    }
+
+    #[cfg(target_os = "windows")]
+    let hwnd_raw: isize = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(target_os = "windows"))]
+    let hwnd_raw: isize = 0;
+
+    let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+    window
+        .run_on_main_thread(move || {
+            let res = platform::current().start_external_drag(hwnd_raw, &paths);
+            let _ = tx.send(res);
+        })
+        .map_err(|e| format!("외부 드래그 스레드 전환 실패: {e}"))?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv()
+            .unwrap_or_else(|_| Err("외부 드래그 결과를 수신하지 못했습니다.".into()))
+    })
+    .await
+    .map_err(|e| format!("외부 드래그 대기 실패: {e}"))?
 }
 
 // [ID 3.6] Windows 탐색기 동일 동작: 기본 연결 프로그램으로 즉시 실행

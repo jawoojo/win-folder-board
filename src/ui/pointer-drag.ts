@@ -24,6 +24,8 @@ export interface PointerDragActions {
   onMoveItemsToFolder: (paths: string[], destDir: string) => void;
   onExpandSubfolder: (folderPath: string) => void;
   onScrollWindowedCard: (tabId: string, cardPath: string, deltaRows: number) => void;
+  // [ID 2.3] Windows 전용: 커서가 앱 창 경계를 벗어날 때 OLE DoDragDrop으로 즉시 핸드오프
+  onStartExternalDrag?: (paths: string[]) => Promise<void> | void;
 }
 
 type DragSource =
@@ -133,6 +135,8 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
   let ghostEl: HTMLElement | null = null;
   let pendingDrop: PendingDrop | null = null;
   let suppressClickUntil = 0;
+  let activePointerId: number | null = null;
+  let externalHandoffActive = false;
 
   let springTimer: number | null = null;
   let springTargetPath: string | null = null;
@@ -165,6 +169,14 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     clearSpring();
     stopEdgeScroll();
     clearAllDropHighlights();
+    if (activePointerId !== null) {
+      try {
+        actions.boardPanesEl.releasePointerCapture(activePointerId);
+      } catch {
+        // 이미 해제된 포인터는 무시
+      }
+      activePointerId = null;
+    }
     if (ghostEl) {
       ghostEl.remove();
       ghostEl = null;
@@ -176,6 +188,18 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     dragging = false;
     pendingDrop = null;
     document.body.classList.remove("is-pointer-dragging");
+  };
+
+  // [ID 2.3] 내부 포인터 캡처 해제 후 Windows OLE DoDragDrop으로 매끄럽게 제어권 이양
+  const triggerExternalHandoff = (paths: string[]) => {
+    if (externalHandoffActive || !actions.onStartExternalDrag || paths.length === 0) return;
+    externalHandoffActive = true;
+    suppressClickUntil = Date.now() + 180;
+    const copiedPaths = [...paths];
+    cleanup();
+    void Promise.resolve(actions.onStartExternalDrag(copiedPaths)).finally(() => {
+      externalHandoffActive = false;
+    });
   };
 
   // 드래그 종료 직후 발생하는 후속 click 이벤트 차단 (폴더 헤더 접기/행 토글 오동작 방지)
@@ -212,6 +236,13 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
 
   window.addEventListener("blur", () => {
     if (source || dragging) cleanup();
+  });
+
+  // [ID 2.3] 포인터 캡처 미지원·급속 이탈 시 이중 안전망: 좌클릭 유지 채 창 이탈하면 즉시 OLE 핸드오프
+  document.addEventListener("pointerleave", (e) => {
+    if (dragging && source?.kind === "file" && (e.buttons & 1) !== 0 && actions.onStartExternalDrag) {
+      triggerExternalHandoff(source.paths);
+    }
   });
 
   const createGhost = (src: DragSource, x: number, y: number): HTMLElement => {
@@ -459,10 +490,30 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
         return;
       }
       dragging = true;
+      activePointerId = e.pointerId;
+      try {
+        actions.boardPanesEl.setPointerCapture(e.pointerId);
+      } catch {
+        // 합성 이벤트 등 캡처 불가 시 무시
+      }
       window.getSelection()?.removeAllRanges();
       document.body.classList.add("is-pointer-dragging");
       source.sourceEl.classList.add("is-dragging");
       ghostEl = createGhost(source, e.clientX, e.clientY);
+    }
+
+    // [ID 2.3] 파일·하위폴더 드래그 중 커서가 앱 창 경계를 벗어나면 즉시 Win32 OLE DoDragDrop으로 전환
+    if (source.kind === "file" && actions.onStartExternalDrag && (e.buttons & 1) !== 0) {
+      const margin = 2;
+      const outside =
+        e.clientX <= margin ||
+        e.clientX >= window.innerWidth - margin ||
+        e.clientY <= margin ||
+        e.clientY >= window.innerHeight - margin;
+      if (outside) {
+        triggerExternalHandoff(source.paths);
+        return;
+      }
     }
 
     if (ghostEl) {
