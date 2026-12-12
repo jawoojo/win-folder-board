@@ -340,6 +340,38 @@ pub async fn start_external_drag(
     .map_err(|e| format!("외부 드래그 대기 실패: {e}"))?
 }
 
+// [ID 2.5] Windows 원본 셸 우클릭 컨텍스트 메뉴 호출 (메인 UI 스레드에서 IContextMenu3 + TrackPopupMenuEx 실행)
+#[tauri::command]
+pub async fn show_native_context_menu(
+    window: WebviewWindow,
+    paths: Vec<String>,
+    extended: bool,
+) -> Result<bool, String> {
+    if paths.is_empty() {
+        return Ok(false);
+    }
+
+    #[cfg(target_os = "windows")]
+    let hwnd_raw: isize = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(target_os = "windows"))]
+    let hwnd_raw: isize = 0;
+
+    let (tx, rx) = std::sync::mpsc::channel::<Result<bool, String>>();
+    window
+        .run_on_main_thread(move || {
+            let res = platform::current().show_native_context_menu(hwnd_raw, &paths, extended);
+            let _ = tx.send(res);
+        })
+        .map_err(|e| format!("원본 메뉴 스레드 전환 실패: {e}"))?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv()
+            .unwrap_or_else(|_| Err("원본 메뉴 결과를 수신하지 못했습니다.".into()))
+    })
+    .await
+    .map_err(|e| format!("원본 메뉴 대기 실패: {e}"))?
+}
+
 // [ID 3.6] Windows 탐색기 동일 동작: 기본 연결 프로그램으로 즉시 실행
 #[tauri::command]
 pub fn open_item(path: String) -> Result<(), String> {

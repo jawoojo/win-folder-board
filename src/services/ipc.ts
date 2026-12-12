@@ -118,6 +118,12 @@ export async function startExternalDrag(paths: string[]): Promise<"copy" | "move
   return invoke<"copy" | "move" | "cancel">("start_external_drag", { paths });
 }
 
+// [ID 2.5] Windows 원본 셸 우클릭 컨텍스트 메뉴 호출 (IContextMenu / IContextMenu3 + TrackPopupMenuEx)
+export async function showNativeContextMenu(paths: string[], extended = false): Promise<boolean> {
+  if (!isTauriRuntime() || paths.length === 0) return false;
+  return invoke<boolean>("show_native_context_menu", { paths, extended });
+}
+
 export async function openItem(path: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("open_item", { path });

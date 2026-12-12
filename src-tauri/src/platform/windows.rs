@@ -8,10 +8,11 @@ use std::process::Command;
 use std::sync::{OnceLock, RwLock};
 
 use base64::Engine as _;
-use windows::core::{HRESULT, PCWSTR, implement};
+use windows::core::{HRESULT, Interface, PCSTR, PCWSTR, implement};
 use windows::Win32::Foundation::{
     BOOL, COLORREF, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
-    DV_E_FORMATETC, E_NOTIMPL, GlobalFree, HANDLE, HGLOBAL, HWND, POINT, RECT, S_FALSE, S_OK,
+    DV_E_FORMATETC, E_NOTIMPL, GlobalFree, HANDLE, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT,
+    POINT, RECT, S_FALSE, S_OK, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
@@ -39,13 +40,19 @@ use windows::Win32::System::Ole::{
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_RBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    DROPFILES, DragQueryFileW, HDROP, ILClone, ILFindLastID, ILRemoveLastID, SHCreateDataObject,
-    SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
-    SHParseDisplayName,
+    CMF_EXPLORE, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO,
+    CMINVOKECOMMANDINFOEX, DROPFILES, DragQueryFileW, HDROP, IContextMenu, IContextMenu2,
+    IContextMenu3, ILClone, ILFindLastID, ILRemoveLastID, IShellFolder, SEE_MASK_UNICODE,
+    SHCreateDataObject, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES,
+    SHGetDesktopFolder, SHGetFileInfoW, SHParseDisplayName,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GWL_EXSTYLE, GetCursorPos, GetIconInfo, GetWindowLongPtrW, GetWindowRect, HICON,
-    ICONINFO, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW, WS_EX_LAYERED,
+    CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow,
+    GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetIconInfo, GetWindowLongPtrW, GetWindowRect, HICON,
+    HMENU, ICONINFO, LWA_ALPHA, PostMessageW, RegisterClassW, SW_SHOWNORMAL, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowLongPtrW, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenuEx, WINDOW_EX_STYLE, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR,
+    WM_NULL, WNDCLASSW, WS_EX_LAYERED, WS_POPUP,
 };
 
 use crate::models::{ClipboardFilesPayload, NativeIconRequest, QuickPlace};
@@ -678,6 +685,246 @@ fn run_ole_external_drag(hwnd_raw: isize, paths: &[String]) -> Result<String, St
     Ok("cancel".into())
 }
 
+// =========================================================================
+// [ID 2.5] Windows 원본 셸 우클릭 컨텍스트 메뉴 (IContextMenu / 2 / 3 + TrackPopupMenuEx)
+// -> 전용 숨김 메시지 창을 사용해 메인 Tauri 창 서브클래싱 없이 모든 셸 확장 서브메뉴 100% 지원
+// =========================================================================
+
+struct HmenuGuard(HMENU);
+impl Drop for HmenuGuard {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = DestroyMenu(self.0);
+            }
+        }
+    }
+}
+
+struct MenuHostState {
+    cm2: Option<IContextMenu2>,
+    cm3: Option<IContextMenu3>,
+}
+
+unsafe extern "system" fn context_menu_host_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if matches!(
+        msg,
+        WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR
+    ) {
+        let user_ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const MenuHostState;
+        if !user_ptr.is_null() {
+            let state = unsafe { &*user_ptr };
+            if let Some(ref cm3) = state.cm3 {
+                let mut lres = LRESULT(0);
+                if unsafe { cm3.HandleMenuMsg2(msg, wparam, lparam, Some(&mut lres)) }.is_ok() {
+                    return lres;
+                }
+            }
+            if let Some(ref cm2) = state.cm2 {
+                if msg != WM_MENUCHAR && unsafe { cm2.HandleMenuMsg(msg, wparam, lparam) }.is_ok() {
+                    return LRESULT(0);
+                }
+            }
+        }
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+fn ensure_menu_host_window_class() -> Vec<u16> {
+    static REGISTERED: OnceLock<Vec<u16>> = OnceLock::new();
+    REGISTERED
+        .get_or_init(|| {
+            let class_name = to_wide_null("WinFolderBoardContextMenuHost");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(context_menu_host_wndproc),
+                hInstance: HINSTANCE::default(),
+                lpszClassName: PCWSTR(class_name.as_ptr()),
+                ..Default::default()
+            };
+            unsafe {
+                RegisterClassW(&wc);
+            }
+            class_name
+        })
+        .clone()
+}
+
+fn build_shell_context_menu(main_hwnd: HWND, paths: &[String]) -> Result<IContextMenu, String> {
+    let valid_paths: Vec<&String> = paths
+        .iter()
+        .filter(|p| !p.is_empty() && Path::new(p).exists())
+        .collect();
+    if valid_paths.is_empty() {
+        return Err("원본 메뉴를 열 수 있는 대상이 없습니다.".into());
+    }
+
+    // 다중 항목은 같은 부모 폴더 항목만 묶어 IContextMenu 획득 (다른 폴더 섞이면 첫 항목 기준)
+    let first_parent = Path::new(valid_paths[0]).parent();
+    let grouped: Vec<&String> = valid_paths
+        .iter()
+        .copied()
+        .filter(|p| Path::new(p).parent() == first_parent)
+        .collect();
+
+    let mut full_pidls: Vec<PidlGuard> = Vec::with_capacity(grouped.len());
+    for p in grouped {
+        let wide = to_wide_null(p);
+        let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+        unsafe {
+            SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None)
+                .map_err(|e| format!("셸 경로 해석 실패: {e}"))?;
+        }
+        if pidl.is_null() {
+            return Err("셸 경로 PIDL 생성 실패".into());
+        }
+        full_pidls.push(PidlGuard(pidl));
+    }
+
+    let parent_clone = unsafe { ILClone(full_pidls[0].0) };
+    if parent_clone.is_null() {
+        return Err("상위 폴더 PIDL 복제 실패".into());
+    }
+    let parent_guard = PidlGuard(parent_clone);
+    unsafe {
+        let _ = ILRemoveLastID(Some(parent_guard.0));
+    }
+
+    let desktop: IShellFolder =
+        unsafe { SHGetDesktopFolder().map_err(|e| format!("데스크톱 셸 조회 실패: {e}"))? };
+    let parent_is_desktop = unsafe { (*parent_guard.0).mkid.cb == 0 };
+    let parent_folder: IShellFolder = if parent_is_desktop {
+        desktop
+    } else {
+        unsafe {
+            desktop
+                .BindToObject(parent_guard.0, None)
+                .map_err(|e| format!("상위 셸 폴더 바인딩 실패: {e}"))?
+        }
+    };
+
+    let child_ptrs: Vec<*const ITEMIDLIST> = full_pidls
+        .iter()
+        .map(|g| unsafe { ILFindLastID(g.0) as *const ITEMIDLIST })
+        .collect();
+
+    unsafe {
+        parent_folder
+            .GetUIObjectOf::<_, IContextMenu>(main_hwnd, &child_ptrs, None)
+            .map_err(|e| format!("Windows 원본 컨텍스트 메뉴 획득 실패: {e}"))
+    }
+}
+
+fn run_native_context_menu(
+    hwnd_raw: isize,
+    paths: &[String],
+    extended: bool,
+) -> Result<bool, String> {
+    unsafe {
+        let _ = OleInitialize(None);
+    }
+
+    let main_hwnd = HWND(hwnd_raw as *mut _);
+    let cm = build_shell_context_menu(main_hwnd, paths)?;
+
+    let hmenu = HmenuGuard(
+        unsafe { CreatePopupMenu() }.map_err(|e| format!("팝업 메뉴 생성 실패: {e}"))?,
+    );
+
+    const CMD_FIRST: u32 = 1;
+    const CMD_LAST: u32 = 0x7FFF;
+    let mut query_flags = CMF_NORMAL | CMF_EXPLORE;
+    if extended {
+        query_flags |= CMF_EXTENDEDVERBS;
+    }
+
+    unsafe {
+        cm.QueryContextMenu(hmenu.0, 0, CMD_FIRST, CMD_LAST, query_flags)
+            .map_err(|e| format!("Windows 메뉴 항목 구성 실패: {e}"))?;
+    }
+
+    let class_name = ensure_menu_host_window_class();
+    let helper_hwnd = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR::null(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            main_hwnd,
+            None,
+            HINSTANCE::default(),
+            None,
+        )
+    }
+    .map_err(|e| format!("메뉴 호스트 창 생성 실패: {e}"))?;
+
+    let host_state = MenuHostState {
+        cm2: cm.cast::<IContextMenu2>().ok(),
+        cm3: cm.cast::<IContextMenu3>().ok(),
+    };
+
+    let mut pt = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+        SetWindowLongPtrW(
+            helper_hwnd,
+            GWLP_USERDATA,
+            &host_state as *const MenuHostState as isize,
+        );
+        let _ = SetForegroundWindow(helper_hwnd);
+    }
+
+    let chosen = unsafe {
+        TrackPopupMenuEx(
+            hmenu.0,
+            (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
+            pt.x,
+            pt.y,
+            helper_hwnd,
+            None,
+        )
+    };
+
+    unsafe {
+        // KB135788: 메뉴 종료 후 WM_NULL 전송으로 포커스/바깥 클릭 정합성 보장
+        let _ = PostMessageW(helper_hwnd, WM_NULL, WPARAM(0), LPARAM(0));
+        SetWindowLongPtrW(helper_hwnd, GWLP_USERDATA, 0);
+        let _ = DestroyWindow(helper_hwnd);
+    }
+
+    let cmd_id = chosen.0 as u32;
+    if cmd_id < CMD_FIRST {
+        return Ok(false);
+    }
+
+    let verb_offset = (cmd_id - CMD_FIRST) as usize;
+    let ici = CMINVOKECOMMANDINFOEX {
+        cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
+        fMask: SEE_MASK_UNICODE | CMIC_MASK_PTINVOKE,
+        hwnd: main_hwnd,
+        lpVerb: PCSTR(verb_offset as *const u8),
+        lpVerbW: PCWSTR(verb_offset as *const u16),
+        nShow: SW_SHOWNORMAL.0,
+        ptInvoke: pt,
+        ..Default::default()
+    };
+
+    unsafe {
+        cm.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const CMINVOKECOMMANDINFO)
+            .map_err(|e| format!("Windows 메뉴 명령 실행 실패: {e}"))?;
+    }
+
+    Ok(true)
+}
+
 // [ID 2.2] Win32 HICON -> 32x32 RGBA PNG Data URL 변환 (구형 알파=0 아이콘은 hbmMask로 투명도 복원)
 fn hicon_to_png_data_url(hicon: HICON) -> Option<String> {
     if hicon.is_invalid() {
@@ -965,6 +1212,15 @@ impl PlatformAdapter for WindowsAdapter {
 
     fn start_external_drag(&self, hwnd_raw: isize, paths: &[String]) -> Result<String, String> {
         run_ole_external_drag(hwnd_raw, paths)
+    }
+
+    fn show_native_context_menu(
+        &self,
+        hwnd_raw: isize,
+        paths: &[String],
+        extended: bool,
+    ) -> Result<bool, String> {
+        run_native_context_menu(hwnd_raw, paths, extended)
     }
 
     fn on_hide_to_tray(&self) {

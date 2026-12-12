@@ -17,6 +17,7 @@ import {
   resolveNavigationPath,
   revealItem,
   setClipboardFiles,
+  showNativeContextMenu,
   startExternalDrag,
   trashEntries,
   watchDirectories,
@@ -805,14 +806,44 @@ async function bulkFoldSubfolders(expand: boolean): Promise<void> {
   syncDirectoryWatcher();
 }
 
+// [ID 2.5] Windows 원본 셸 우클릭 메뉴 호출 헬퍼 -> 명령 실행 시 보드 자동 동기화
+async function openWindowsShellContextMenu(paths: string[], extended: boolean): Promise<void> {
+  if (state.basecamp?.platform !== "windows") {
+    showToast("Windows 원본 셸 메뉴(IContextMenu)는 Windows PC에서 지원됩니다");
+    return;
+  }
+  if (paths.length === 0) return;
+  try {
+    const invoked = await showNativeContextMenu(paths, extended);
+    if (invoked) {
+      window.setTimeout(() => {
+        void refreshVisibleTabs();
+      }, 350);
+    }
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
 // [ID 6.3] 0ms 하이브리드 우클릭 컨텍스트 메뉴 빌더
 function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
+  const active = getActiveTab(state);
+
+  // [ID 2.5] Shift + 우클릭 -> Windows 원본 셸 컨텍스트 메뉴(확장 동사 포함) 즉시 팝업
   if (e.shiftKey) {
-    showToast("Windows 원본 우클릭 메뉴(IContextMenu)는 Windows PC에서 연동됩니다");
+    let nativePaths: string[] = [];
+    if (target.kind === "row" && target.entry) {
+      const isMulti = state.selectedPaths.size >= 2 && state.selectedPaths.has(target.entry.path);
+      nativePaths = isMulti ? Array.from(state.selectedPaths) : [target.entry.path];
+    } else if (target.kind === "card" && target.card && !target.card.isRootFiles) {
+      nativePaths = [target.card.path];
+    } else if (target.parentPath || active?.rootPath) {
+      nativePaths = [target.parentPath || active!.rootPath];
+    }
+    void openWindowsShellContextMenu(nativePaths, true);
     return;
   }
 
-  const active = getActiveTab(state);
   const canShowPaste =
     state.basecamp?.platform === "windows" ||
     Boolean(state.clipboard && state.clipboard.paths.length > 0);
@@ -946,7 +977,7 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
     items.push({
       label: "Windows 원본 메뉴 더보기 ▸",
       shortcut: "Shift+우클릭",
-      onSelect: () => showToast("Windows 원본 셸 메뉴(IContextMenu)는 Windows PC에서 활성화됩니다"),
+      onSelect: () => void openWindowsShellContextMenu(actionPaths, false),
     });
   } else {
     const destDir = target.parentPath || active?.rootPath || "";
@@ -1042,6 +1073,14 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
         icon: "external-link",
         onSelect: () => void revealItem(destDir),
       });
+      if (isRealFolderCard && target.card) {
+        const cardPath = target.card.path;
+        items.push({
+          label: "Windows 원본 메뉴 더보기 ▸",
+          shortcut: "Shift+우클릭",
+          onSelect: () => void openWindowsShellContextMenu([cardPath], false),
+        });
+      }
     }
   }
 

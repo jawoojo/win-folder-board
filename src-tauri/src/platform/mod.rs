@@ -59,10 +59,15 @@ pub trait PlatformAdapter {
         Ok("cancel".into())
     }
 
-    // [ID 2.5] (Phase 2 구현 예정) OS 원본 우클릭 셸 메뉴 호출 (Windows: IContextMenu)
-    #[allow(dead_code)]
-    fn show_native_context_menu(&self, _path: &Path, _x: i32, _y: i32) -> Result<(), String> {
-        Err("원본 셸 우클릭 메뉴(IContextMenu)는 Phase 2에서 구현 예정입니다.".into())
+    // [ID 2.5] OS 원본 우클릭 셸 메뉴 호출 (Windows: IContextMenu / IContextMenu3 + TrackPopupMenuEx)
+    // -> 반환값: true = 메뉴 항목 실행됨, false = 취소됨
+    fn show_native_context_menu(
+        &self,
+        _hwnd_raw: isize,
+        _paths: &[String],
+        _extended: bool,
+    ) -> Result<bool, String> {
+        Ok(false)
     }
 
     // [ID 1.3] (Phase 1 구현 예정) 트레이 숨김 시 웹뷰 절전 처리 (Windows: WebView2 TrySuspend)
