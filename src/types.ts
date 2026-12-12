@@ -93,6 +93,7 @@ export interface PersistedState {
   activeTabIndex: number;
   splitEnabled: boolean;
   folderOrder: Record<string, string[]>;
+  folderSortModes?: Record<string, FileSortMode>;
   cardSizes: Record<string, CardSizeConfig>;
   collapsedCards: string[];
   expandedSubfolders?: string[];

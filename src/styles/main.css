@@ -1010,26 +1010,31 @@ body.is-row-resizing {
 }
 
 .wfb-card-footer .wfb-preset-group,
-.wfb-card-footer .wfb-height-drag {
+.wfb-card-footer .wfb-footer-right {
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease;
 }
 
 .wfb-card-footer:hover .wfb-preset-group,
-.wfb-card-footer:hover .wfb-height-drag,
+.wfb-card-footer:hover .wfb-footer-right,
 .wfb-card-footer:focus-within .wfb-preset-group,
-.wfb-card-footer:focus-within .wfb-height-drag,
+.wfb-card-footer:focus-within .wfb-footer-right,
 .wfb-card.is-height-dragging .wfb-card-footer .wfb-preset-group,
-.wfb-card.is-height-dragging .wfb-card-footer .wfb-height-drag {
+.wfb-card.is-height-dragging .wfb-card-footer .wfb-footer-right {
   opacity: 1;
   pointer-events: auto;
 }
 
-.wfb-preset-group {
-  display: flex;
+.wfb-preset-group,
+.wfb-footer-right {
+  display: inline-flex;
   align-items: center;
   gap: 2px;
+}
+
+.wfb-card-sort-btn {
+  padding: 0 4px;
 }
 
 .wfb-preset-btn,

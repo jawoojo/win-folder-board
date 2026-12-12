@@ -46,6 +46,7 @@ import {
   getOrderedCards,
   getSecondaryTab,
   isItemPinned,
+  resolveFolderSortMode,
 } from "./state/store";
 import type {
   BoardSnapshot,
@@ -1036,6 +1037,13 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
 
     if (isRealFolderCard && target.card) {
       const card = target.card;
+      const curSort = resolveFolderSortMode(state, card.path);
+      items.push({ separator: true });
+      items.push({
+        label: curSort === "modified" ? "이 폴더 정렬: 이름순으로 변경" : "이 폴더 정렬: 최근 수정순으로 변경",
+        icon: curSort === "modified" ? "arrow-down-az" : "clock",
+        onSelect: () => toggleCardSortMode(card.path, false),
+      });
       items.push({ separator: true });
       items.push({
         label: "이름 바꾸기",
@@ -1097,6 +1105,30 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
   }
 
   openContextMenu(e.clientX, e.clientY, items);
+}
+
+// [ID 6.1] 폴더별 개별 파일 정렬 토글 (전역 기본값과 같아지면 오버라이드 자동 해제)
+function toggleCardSortMode(cardPath: string, resetToDefault: boolean): void {
+  if (resetToDefault) {
+    if (state.folderSortModes.delete(cardPath)) {
+      scheduleSave(state);
+      showToast("폴더 정렬: 전역 기본값으로 복귀");
+      renderAll();
+    }
+    return;
+  }
+
+  const current = resolveFolderSortMode(state, cardPath);
+  const next = current === "modified" ? "name" : "modified";
+  if (next === state.fileSortMode) {
+    state.folderSortModes.delete(cardPath);
+    showToast(`폴더 정렬: ${next === "modified" ? "최근 수정순" : "이름순"} (기본값)`);
+  } else {
+    state.folderSortModes.set(cardPath, next);
+    showToast(`이 폴더 개별 정렬: ${next === "modified" ? "최근 수정순" : "이름순"}`);
+  }
+  scheduleSave(state);
+  renderAll();
 }
 
 // [ID 1.4] 설정 모달 오픈 (글로벌 단축키 변경 · 초절전 토글 · 탐색/우클릭/화면 표시 통합 관리)
@@ -1713,6 +1745,9 @@ function createBoardCallbacks(): FlowBoardCallbacks {
       state.cardSizes.set(cardPath, config);
       scheduleSave(state);
       renderAll();
+    },
+    onToggleCardSortMode: (cardPath, resetToDefault) => {
+      toggleCardSortMode(cardPath, resetToDefault);
     },
     onColumnWidthChange: (width) => {
       state.columnWidth = width;

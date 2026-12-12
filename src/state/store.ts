@@ -97,8 +97,9 @@ export interface AppState {
   showSubfolderGuides: boolean;
   // [ID 4.1.6] Flow 카드 상시 테두리·배경 표시 토글 (기본 켜짐 -> 비포커스 카드도 은은한 배경·테두리 유지)
   showCardBorders: boolean;
-  // [ID 6.1] 파일 기본 정렬 모드 (기본값: 최근 수정순)
+  // [ID 6.1] 파일 기본 정렬 모드 (기본값: 최근 수정순) & 폴더별 개별 정렬 오버라이드
   fileSortMode: FileSortMode;
+  folderSortModes: Map<string, FileSortMode>;
   // [ID 4.1.1] Flow 열 너비(px) 및 N분할 스냅 모드(원본 플러그인 [ID 6.5.108] 계승)
   columnWidth: number;
   flowSplitMode: boolean;
@@ -178,6 +179,7 @@ export function createInitialState(): AppState {
     showSubfolderGuides: true,
     showCardBorders: true,
     fileSortMode: "modified",
+    folderSortModes: new Map(),
     columnWidth: DEFAULT_COLUMN_WIDTH,
     flowSplitMode: true,
     flowCols: DEFAULT_FLOW_COLS,
@@ -252,16 +254,27 @@ export function getOrderedCards(state: AppState, rootPath: string, cards: Folder
   return copy;
 }
 
-// [ID 6.1] 카드/폴더 내 항목 정렬 -> 핀 고정(지정 순서) > 비고정 하위 폴더(자연수 이름순) > 비고정 파일(선택 정렬)
+// [ID 6.1] 폴더별 실효 파일 정렬 기준 조회 (개별 지정 우선 -> 미지정 시 상위/전역 기본값 폴백)
+export function resolveFolderSortMode(
+  state: AppState,
+  folderPath: string,
+  fallbackMode?: FileSortMode,
+): FileSortMode {
+  return state.folderSortModes.get(folderPath) ?? fallbackMode ?? state.fileSortMode;
+}
+
+// [ID 6.1] 카드/폴더 내 항목 정렬 -> 핀 고정(지정 순서) > 비고정 하위 폴더(자연수 이름순) > 비고정 파일(폴더별/전역 선택 정렬)
 export function getOrderedEntries(
   state: AppState,
   parentPath: string,
   entries: FsEntry[],
+  sortModeOverride?: FileSortMode,
 ): FsEntry[] {
   const pinnedList = state.pinnedItems.get(parentPath) ?? [];
   const pinRank = new Map<string, number>();
   pinnedList.forEach((p, idx) => pinRank.set(p, idx));
 
+  const effectiveSort = sortModeOverride ?? resolveFolderSortMode(state, parentPath);
   const compareName = (a: FsEntry, b: FsEntry) =>
     a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
 
@@ -281,7 +294,7 @@ export function getOrderedEntries(
       return compareName(a, b);
     }
 
-    if (state.fileSortMode === "name") {
+    if (effectiveSort === "name") {
       return compareName(a, b);
     }
     return b.modifiedMs - a.modifiedMs || compareName(a, b);
@@ -303,9 +316,11 @@ export interface FlatCardRow {
 
 export function flattenCardRows(state: AppState, card: FolderCard): FlatCardRow[] {
   const result: FlatCardRow[] = [];
+  const cardSortMode = resolveFolderSortMode(state, card.path);
 
   const visit = (parentPath: string, entries: FsEntry[], depth: number) => {
-    const ordered = getOrderedEntries(state, parentPath, entries);
+    const effectiveSort = resolveFolderSortMode(state, parentPath, cardSortMode);
+    const ordered = getOrderedEntries(state, parentPath, entries, effectiveSort);
     for (const entry of ordered) {
       result.push({ entry, depth, parentPath });
       if (entry.isDir && state.expandedSubfolders.has(entry.path)) {

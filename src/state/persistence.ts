@@ -3,7 +3,7 @@ import {
   loadPersistedStateRaw,
   savePersistedStateRaw,
 } from "../services/ipc";
-import type { CardSizeConfig, HighlightColor, PathRemap, PersistedState } from "../types";
+import type { CardSizeConfig, FileSortMode, HighlightColor, PathRemap, PersistedState } from "../types";
 import type { AppState, UndoSnapshot } from "./store";
 import {
   DEFAULT_COLUMN_WIDTH,
@@ -65,6 +65,7 @@ export function serializeState(state: AppState): PersistedState {
     activeTabIndex: activeIdx,
     splitEnabled: state.splitEnabled,
     folderOrder: mapToRecord(state.folderOrder),
+    folderSortModes: mapToRecord(state.folderSortModes),
     cardSizes: mapToRecord(state.cardSizes),
     collapsedCards: Array.from(state.collapsedCards),
     expandedSubfolders: Array.from(state.persistedExpandedSubfolders),
@@ -155,6 +156,13 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
 
     if (parsed.folderOrder && typeof parsed.folderOrder === "object") {
       state.folderOrder = new Map(Object.entries(parsed.folderOrder));
+    }
+    if (parsed.folderSortModes && typeof parsed.folderSortModes === "object") {
+      const next = new Map<string, FileSortMode>();
+      for (const [k, v] of Object.entries(parsed.folderSortModes)) {
+        if (v === "modified" || v === "name") next.set(k, v);
+      }
+      state.folderSortModes = next;
     }
     if (parsed.cardSizes && typeof parsed.cardSizes === "object") {
       state.cardSizes = new Map(Object.entries(parsed.cardSizes));
@@ -256,6 +264,12 @@ export function remapMetadataPaths(state: AppState, remaps: PathRemap[]): void {
   }
   state.cardSizes = nextCardSizes;
 
+  const nextSortModes = new Map<string, FileSortMode>();
+  for (const [k, v] of state.folderSortModes.entries()) {
+    nextSortModes.set(rewritePath(k), v);
+  }
+  state.folderSortModes = nextSortModes;
+
   const nextCollapsed = new Set<string>();
   for (const k of state.collapsedCards) {
     nextCollapsed.add(rewritePath(k));
@@ -309,6 +323,7 @@ export async function runOrphanGcIfDue(state: AppState): Promise<number> {
 
   const tracked = new Set<string>();
   for (const p of state.cardSizes.keys()) tracked.add(p);
+  for (const p of state.folderSortModes.keys()) tracked.add(p);
   for (const p of state.collapsedCards) tracked.add(p);
   for (const p of state.persistedExpandedSubfolders) tracked.add(p);
   for (const p of state.highlights.keys()) tracked.add(p);
@@ -351,6 +366,7 @@ export async function runOrphanGcIfDue(state: AppState): Promise<number> {
   // Sweep: 14일 이상 연속 부재한 고아 경로만 정리
   for (const p of expired) {
     state.cardSizes.delete(p);
+    state.folderSortModes.delete(p);
     state.collapsedCards.delete(p);
     state.persistedExpandedSubfolders.delete(p);
     state.expandedSubfolders.delete(p);

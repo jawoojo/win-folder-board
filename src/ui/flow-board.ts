@@ -15,6 +15,7 @@ import {
   getOrderedCards,
   getSecondaryTab,
   isItemPinned,
+  resolveFolderSortMode,
 } from "../state/store";
 import type { CardSizeConfig, CardSizePreset, FolderCard, FsEntry, TabState } from "../types";
 import { formatCompactDate } from "./format";
@@ -194,6 +195,7 @@ export interface FlowBoardCallbacks {
     modifiers: { ctrl: boolean; shift: boolean },
   ) => void;
   onUpdateCardSize: (cardPath: string, config: CardSizeConfig) => void;
+  onToggleCardSortMode: (cardPath: string, resetToDefault: boolean) => void;
   onColumnWidthChange: (width: number) => void;
   onFlowColsChange: (cols: number) => void;
   onTogglePinItem: (parentPath: string, itemPath: string) => void;
@@ -1097,6 +1099,32 @@ function renderCardFooter(
 
   footer.appendChild(group);
 
+  // [ID 6.1] 우측 푸터 그룹: 폴더별 개별 정렬 아이콘(최신순↔이름순) + 높이 ↕ 드래그 핸들
+  const rightGroup = document.createElement("div");
+  rightGroup.className = "wfb-footer-right";
+
+  const hasSortOverride = state.folderSortModes.has(card.path);
+  const effectiveSort = resolveFolderSortMode(state, card.path);
+  const sortLabel = effectiveSort === "modified" ? "최근 수정순" : "이름순";
+
+  const sortBtn = document.createElement("button");
+  sortBtn.type = "button";
+  sortBtn.className = `wfb-preset-btn wfb-card-sort-btn${hasSortOverride ? " is-active" : ""}`;
+  sortBtn.appendChild(createIcon(effectiveSort === "modified" ? "clock" : "arrow-down-az", 12));
+  sortBtn.title = hasSortOverride
+    ? `이 폴더 개별 정렬: ${sortLabel} (클릭 전환 · 우클릭/Shift+클릭 기본값 복귀)`
+    : `정렬: ${sortLabel} (전역 기본값 · 클릭해 이 폴더만 개별 지정)`;
+  sortBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    cb.onToggleCardSortMode(card.path, e.shiftKey);
+  });
+  sortBtn.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    cb.onToggleCardSortMode(card.path, true);
+  });
+  rightGroup.appendChild(sortBtn);
+
   const dragHandle = document.createElement("button");
   dragHandle.type = "button";
   dragHandle.className = "wfb-height-drag";
@@ -1141,7 +1169,8 @@ function renderCardFooter(
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   });
-  footer.appendChild(dragHandle);
+  rightGroup.appendChild(dragHandle);
+  footer.appendChild(rightGroup);
 
   return footer;
 }
