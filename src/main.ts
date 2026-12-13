@@ -1440,6 +1440,7 @@ function applyBulkCardSize(action: string): void {
       const cur = getCardSizeConfig(state, card.path);
       state.cardSizes.set(card.path, {
         preset: cur.preset === "inf" ? "l" : cur.preset,
+        colRatio: cur.colRatio,
         rows: cur.rows,
         locked: true,
       });
@@ -1668,9 +1669,9 @@ function renderToolbar(): void {
   bulkSizeBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     togglePopoverMenu(bulkSizeBtn, [
-      { id: "s", label: "전체 소 (4줄)", onSelect: () => applyBulkCardSize("s") },
-      { id: "m", label: "전체 중 (기본 15줄)", onSelect: () => applyBulkCardSize("m") },
-      { id: "l", label: "전체 대 (1열 꽉참)", onSelect: () => applyBulkCardSize("l") },
+      { id: "s", label: "전체 1/3열", onSelect: () => applyBulkCardSize("s") },
+      { id: "m", label: "전체 1/2열 (기본)", onSelect: () => applyBulkCardSize("m") },
+      { id: "l", label: "전체 1열 (꽉참)", onSelect: () => applyBulkCardSize("l") },
       { id: "inf", label: "전체 ∞ (자동 확장)", onSelect: () => applyBulkCardSize("inf") },
       { id: "sep1", label: "", separator: true, onSelect: () => {} },
       { id: "lock-all", label: "전체 높이 강제 고정", icon: "lock", onSelect: () => applyBulkCardSize("lock-all") },
@@ -2370,6 +2371,7 @@ async function bootstrap(): Promise<void> {
       const nextLocked = !cur.locked;
       state.cardSizes.set(cardPath, {
         preset: nextLocked && cur.preset === "inf" ? "l" : cur.preset,
+        colRatio: cur.colRatio,
         rows: cur.rows,
         locked: nextLocked,
       });
@@ -2391,7 +2393,7 @@ async function bootstrap(): Promise<void> {
         cardEl,
         card,
         tab,
-        paneEl.clientHeight || window.innerHeight - 100,
+        boardPanesEl.clientHeight || window.innerHeight - 100,
         deltaRows,
         state,
         createBoardCallbacks(),

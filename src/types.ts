@@ -40,12 +40,14 @@ export interface BasecampInfo {
   platform: string;
 }
 
-// [ID 4.1.2] Flow 카드 크기 프리셋 및 높이 강제 고정 설정
+// [ID 4.1.2] Flow 카드 크기 프리셋 (1/3열 · 1/2열 · 1열 · ∞ · 수동 상대비율) 및 높이 강제 고정 설정
 // -> locked=true 시 파일이 0~3개여도 지정 높이를 유지하여 별도 Horizontal 모드 없이 격자 배치 가능
 export type CardSizePreset = "s" | "m" | "l" | "inf" | "custom";
 
 export interface CardSizeConfig {
   preset: CardSizePreset;
+  // [ID 4.1.2] 창 높이 기준 상대 열 비율 (예: 0.7열, 1.5열, 2.3열) -> 모니터·창 크기 변경 시에도 비율 유지
+  colRatio?: number;
   rows?: number;
   locked?: boolean;
 }

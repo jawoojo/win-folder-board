@@ -24,6 +24,15 @@ import { createNativeEntryIcon } from "./native-icons";
 
 const FLOW_COLUMN_GAP = 12;
 const PANE_PADDING_LEFT = 14;
+// [ID 4.1.2] Flow 열 가용 높이 및 카드 고정 외곽 치수 (상단·하단 분리 계산)
+// -> .wfb-flow 높이를 1열 카드 정확 높이(64 + N×25)로 양자화해 이어지는 열 하단선과 마무리 카드 하단선을 일직선 정렬
+const PANE_VERTICAL_OVERHEAD_PX = 32; // .wfb-pane 상하 패딩(12+8) + 하단 가로 스크롤바(12)
+const CARD_TOP_CHROME_PX = 34; // border-top(1) + pad-top(4) + header(27) + body-margin-top(2)
+const CARD_BOTTOM_CHROME_PX = 30; // footer-margin-top(2) + footer(21) + pad-bottom(4) + border-bottom(1) + DPI여유(2)
+const CARD_TOTAL_CHROME_PX = CARD_TOP_CHROME_PX + CARD_BOTTOM_CHROME_PX; // 64px
+const CARD_GAP_PX = 8; // .wfb-card margin-bottom
+const MIN_CUSTOM_COL_RATIO = 0.15;
+const MAX_CUSTOM_COL_RATIO = 8.0;
 // [ID 4.1.3] 가상 윈도우 휠 누적 임계치(px) & 1회 이벤트 최대 이동 행 상한
 const CARD_WHEEL_STEP_PX = 50;
 const CARD_WHEEL_MAX_ROWS_PER_EVENT = 2;
@@ -225,19 +234,155 @@ export interface FlowBoardCallbacks {
   onContextMenu: (e: MouseEvent, target: ContextMenuTarget) => void;
 }
 
-// [ID 4.1.2] 프리셋별 표시 행 한도 계산 (대=1열 꽉참, ∞=무제한)
-export function computeCardRowLimit(cfg: CardSizeConfig, paneHeight: number): number {
+interface FlowColumnMetrics {
+  flowH: number;
+  fullColRows: number;
+  firstColRows: number;
+  midColRows: number;
+  lastColRows: number;
+}
+
+// [ID 4.1.2] 컨테이너 높이 -> 1열 카드에 정확히 떨어지는 양자화 .wfb-flow 높이 및 열별 행 수용량 계산
+function computeFlowColumnMetrics(containerHeight: number): FlowColumnMetrics {
+  const availH = Math.max(200, containerHeight - PANE_VERTICAL_OVERHEAD_PX);
+  const fullColRows = Math.max(6, Math.floor((availH - CARD_TOTAL_CHROME_PX) / ROW_HEIGHT_PX));
+  const flowH = CARD_TOTAL_CHROME_PX + fullColRows * ROW_HEIGHT_PX;
+  const firstColRows = Math.max(1, Math.floor((flowH - CARD_TOP_CHROME_PX) / ROW_HEIGHT_PX));
+  const midColRows = Math.max(1, Math.floor(flowH / ROW_HEIGHT_PX));
+  const lastColRows = Math.max(1, Math.floor((flowH - CARD_BOTTOM_CHROME_PX) / ROW_HEIGHT_PX));
+  return { flowH, fullColRows, firstColRows, midColRows, lastColRows };
+}
+
+// [ID 4.1.2] 푸터만 단독으로 다음 열 상단에 삐져나가는 고아 푸터(orphan footer) 행 수 자동 회피
+function avoidOrphanFooterRows(rows: number, metrics: FlowColumnMetrics, preferDown = false): number {
+  const clamped = Math.max(2, Math.min(200, Math.round(rows)));
+  if (clamped <= metrics.fullColRows) return clamped;
+
+  // 1열에 행은 다 들어가지만 푸터(30px)만 2열로 밀리는 경계 회피
+  if (clamped <= metrics.firstColRows) {
+    return preferDown ? Math.min(200, metrics.firstColRows + 1) : metrics.fullColRows;
+  }
+
+  let rem = clamped - metrics.firstColRows;
+  let fullExtra = 0;
+  while (rem > metrics.midColRows) {
+    rem -= metrics.midColRows;
+    fullExtra += 1;
+  }
+  // 마지막 열에 행은 다 들어가지만 푸터 공간이 부족해 다음 열 꼭대기로 푸터만 단독 밀리는 구간 회피
+  if (rem > metrics.lastColRows) {
+    const fitInCurrentCol = metrics.firstColRows + fullExtra * metrics.midColRows + metrics.lastColRows;
+    const startNextColWithRow = metrics.firstColRows + (fullExtra + 1) * metrics.midColRows + 1;
+    return preferDown ? Math.min(200, startNextColWithRow) : fitInCurrentCol;
+  }
+  return clamped;
+}
+
+function colRatioToRows(colRatio: number, metrics: FlowColumnMetrics): number {
+  const ratio = Math.max(MIN_CUSTOM_COL_RATIO, Math.min(MAX_CUSTOM_COL_RATIO, colRatio));
+  if (ratio <= 1.0) {
+    if (ratio >= 0.985) return metrics.fullColRows;
+    const targetH = metrics.flowH * ratio;
+    const rows = Math.round((targetH - CARD_TOTAL_CHROME_PX) / ROW_HEIGHT_PX);
+    return Math.max(2, Math.min(metrics.fullColRows, rows));
+  }
+
+  const fullCols = Math.floor(ratio);
+  const frac = ratio - fullCols;
+  if (frac < 0.02) {
+    const exactMulti =
+      metrics.firstColRows + Math.max(0, fullCols - 2) * metrics.midColRows + metrics.lastColRows;
+    return Math.max(2, Math.min(200, exactMulti));
+  }
+
+  const baseRows = metrics.firstColRows + Math.max(0, fullCols - 1) * metrics.midColRows;
+  const partialH = metrics.flowH * frac;
+  const partialRows = Math.max(
+    1,
+    Math.min(metrics.lastColRows, Math.round((partialH - CARD_BOTTOM_CHROME_PX) / ROW_HEIGHT_PX)),
+  );
+  return avoidOrphanFooterRows(baseRows + partialRows, metrics, false);
+}
+
+function rowsToColRatio(rows: number, metrics: FlowColumnMetrics): number {
+  const safeRows = avoidOrphanFooterRows(rows, metrics, false);
+  if (safeRows <= metrics.fullColRows) {
+    if (safeRows === metrics.fullColRows) return 1.0;
+    const raw = (safeRows * ROW_HEIGHT_PX + CARD_TOTAL_CHROME_PX) / metrics.flowH;
+    return Math.max(MIN_CUSTOM_COL_RATIO, Math.min(0.98, Math.round(raw * 1000) / 1000));
+  }
+
+  let rem = safeRows - metrics.firstColRows;
+  let colIdx = 1;
+  while (rem > metrics.lastColRows) {
+    rem -= metrics.midColRows;
+    colIdx += 1;
+  }
+
+  if (rem >= metrics.lastColRows) {
+    return Math.min(MAX_CUSTOM_COL_RATIO, colIdx + 1);
+  }
+  const frac = Math.max(
+    0.05,
+    Math.min(0.98, (rem * ROW_HEIGHT_PX + CARD_BOTTOM_CHROME_PX) / metrics.flowH),
+  );
+  return Math.min(MAX_CUSTOM_COL_RATIO, Math.round((colIdx + frac) * 1000) / 1000);
+}
+
+// [ID 4.1.2] 2열·3열 등 정수 다열 마감 카드의 마지막 열 남는 여백을 푸터 상단에 보정
+// -> 이어지는 열 바닥선(flowH)과 마무리 열 하단 테두리가 시각적으로 일직선 정렬
+function computeMultiColFooterPadPx(renderedRows: number, metrics: FlowColumnMetrics): number {
+  if (!Number.isFinite(renderedRows) || renderedRows <= metrics.fullColRows) return 0;
+  let rem = renderedRows - metrics.firstColRows;
+  while (rem > metrics.lastColRows) {
+    rem -= metrics.midColRows;
+  }
+  if (rem !== metrics.lastColRows) return 0;
+  const actualColH = rem * ROW_HEIGHT_PX + 28; // 실제 하단 크롬: margin-top(2)+footer(21)+pad(4)+border(1)
+  const targetColH = metrics.flowH - 2; // 1열 카드 실제 높이(62 + 25*N)와 동일
+  return Math.max(0, targetColH - actualColH);
+}
+
+// [ID 4.1.2] Chromium 다단(column-fill: auto) 드래그 중 행 변경 시 뒤쪽 열 텍스트 겹침(fragment 캐시 버그) 방지
+function forceCleanFlowReflow(cardEl: HTMLElement): void {
+  const paneEl = cardEl.closest<HTMLElement>(".wfb-pane");
+  const flowEl = cardEl.closest<HTMLElement>(".wfb-flow");
+  if (!paneEl || !flowEl) return;
+  const savedScrollLeft = paneEl.scrollLeft;
+  flowEl.style.display = "none";
+  void flowEl.offsetHeight;
+  flowEl.style.display = "";
+  void flowEl.offsetHeight;
+  paneEl.scrollLeft = savedScrollLeft;
+}
+
+function formatColRatio(ratio: number): string {
+  const rounded = Math.round(ratio * 10) / 10;
+  return `${Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)}열`;
+}
+
+// [ID 4.1.2] 창 높이 기준 상대 프리셋별 표시 행 한도 계산 (s=1/3열, m=1/2열, l=1열, custom=상대비율, inf=무제한)
+// -> 양자화 열 높이 기준으로 계산해 1/3·1/2·1열·수동 다열 모두 푸터 삐져나감 0 및 하단선 정렬 유지
+export function computeCardRowLimit(cfg: CardSizeConfig, containerHeight: number): number {
+  const metrics = computeFlowColumnMetrics(containerHeight);
   switch (cfg.preset) {
-    case "s":
-      return 4;
-    case "m":
-      return 15;
-    case "l": {
-      const avail = Math.max(260, paneHeight - 76);
-      return Math.max(8, Math.floor(avail / ROW_HEIGHT_PX));
+    case "s": {
+      const slotH = (metrics.flowH - CARD_GAP_PX * 2) / 3;
+      return Math.max(2, Math.floor((slotH - CARD_TOTAL_CHROME_PX) / ROW_HEIGHT_PX));
     }
-    case "custom":
-      return Math.max(2, Math.min(200, cfg.rows ?? 15));
+    case "m": {
+      const slotH = (metrics.flowH - CARD_GAP_PX) / 2;
+      return Math.max(3, Math.floor((slotH - CARD_TOTAL_CHROME_PX) / ROW_HEIGHT_PX));
+    }
+    case "l": {
+      return metrics.fullColRows;
+    }
+    case "custom": {
+      if (typeof cfg.colRatio === "number" && Number.isFinite(cfg.colRatio) && cfg.colRatio > 0) {
+        return colRatioToRows(cfg.colRatio, metrics);
+      }
+      return avoidOrphanFooterRows(cfg.rows ?? 15, metrics, false);
+    }
     case "inf":
       return Number.POSITIVE_INFINITY;
   }
@@ -458,7 +603,7 @@ function renderSinglePane(
     cb.onEmptyAreaClick(tab.id, null);
   });
 
-  // [ID 4.1.3] Flow 휠 라우팅 -> 카드 위 일반 휠은 카드 세로 전용, 카드 바깥 빈 여백 휠 & Shift+휠은 보드 가로 스크롤
+  // [ID 4.1.3] Flow 휠 라우팅 -> 포커스된 스크롤 카드 위에서만 세로 스크롤, 그 외 보드 전체(비포커스 카드·빈 공간)는 가로 스크롤
   pane.addEventListener(
     "wheel",
     (e: WheelEvent) => {
@@ -477,32 +622,26 @@ function renderSinglePane(
 
       const target = e.target as HTMLElement | null;
       const hitCard = target?.closest<HTMLElement>(".wfb-card");
+      const isFocusedWindowedCard = Boolean(
+        hitCard &&
+          hitCard.dataset.windowed === "true" &&
+          (hitCard.classList.contains("is-focused") || tab.focusedCardPath === hitCard.dataset.cardPath),
+      );
 
-      // [ID 4.1.3] 카드 바깥 빈 여백에서의 일반 휠 -> 한 손 마우스로 보드 가로 스크롤 지원
-      if (!hitCard && e.deltaY !== 0) {
-        let horizDelta = e.deltaY;
-        if (e.deltaMode === 1) horizDelta *= ROW_HEIGHT_PX;
-        else if (e.deltaMode === 2) horizDelta *= pane.clientWidth || 320;
-        pane.scrollLeft += horizDelta;
-        e.preventDefault();
-        return;
-      }
-
-      const windowedCard = hitCard?.dataset.windowed === "true" ? hitCard : null;
-      if (windowedCard && e.deltaY !== 0) {
-        const cardPath = windowedCard.dataset.cardPath;
+      if (isFocusedWindowedCard && hitCard && e.deltaY !== 0) {
+        const cardPath = hitCard.dataset.cardPath;
         if (cardPath && tab.snapshot) {
           const card = tab.snapshot.cards.find((c) => c.path === cardPath);
           if (card) {
             e.preventDefault();
-            const activePaneHeight = pane.clientHeight || paneHeight;
+            const activeContainerHeight = pane.parentElement?.clientHeight || paneHeight;
             let normDelta = e.deltaY;
             if (e.deltaMode === 1) normDelta *= ROW_HEIGHT_PX;
-            else if (e.deltaMode === 2) normDelta *= activePaneHeight;
+            else if (e.deltaMode === 2) normDelta *= activeContainerHeight;
 
             const winKey = cardWindowKey(tab.id, card.path);
             const flatRows = flattenCardRows(state, card);
-            const limit = computeCardRowLimit(getCardSizeConfig(state, card.path), activePaneHeight);
+            const limit = computeCardRowLimit(getCardSizeConfig(state, card.path), activeContainerHeight);
             const maxOffset = Math.max(0, flatRows.length - limit);
             const curOffset = Math.max(0, Math.min(maxOffset, state.cardWindowOffsets.get(winKey) ?? 0));
 
@@ -533,10 +672,19 @@ function renderSinglePane(
             );
             const nextAccum = clampedSteps === rawSteps ? accum - rawSteps * CARD_WHEEL_STEP_PX : 0;
             cardWheelAccum.set(winKey, nextAccum);
-            scrollCardWindowInPlace(windowedCard, card, tab, activePaneHeight, clampedSteps, state, cb);
+            scrollCardWindowInPlace(hitCard, card, tab, activeContainerHeight, clampedSteps, state, cb);
             return;
           }
         }
+      }
+
+      // 포커스되지 않은 카드·스크롤 불필요 카드·빈 영역에서의 일반 휠 -> 한 손 보드 가로 스크롤
+      if (e.deltaY !== 0) {
+        let horizDelta = e.deltaY;
+        if (e.deltaMode === 1) horizDelta *= ROW_HEIGHT_PX;
+        else if (e.deltaMode === 2) horizDelta *= pane.clientWidth || 320;
+        pane.scrollLeft += horizDelta;
+        e.preventDefault();
       }
     },
     { passive: false },
@@ -569,6 +717,9 @@ function renderSinglePane(
 
   const flow = document.createElement("div");
   flow.className = "wfb-flow";
+  // [ID 4.1.2] 1열 카드 정확 높이로 .wfb-flow 양자화 -> 이어지는 열 바닥선과 마무리 1열 카드 바닥선 일직선 정렬
+  const metrics = computeFlowColumnMetrics(paneHeight);
+  flow.style.height = `${metrics.flowH}px`;
 
   const orderedCards = getOrderedCards(state, snapshot.rootPath, snapshot.cards);
   orderedCards.forEach((card, index) => {
@@ -882,7 +1033,15 @@ function renderCard(
       const pane = section.closest<HTMLElement>(".wfb-pane");
       if (!pane) return;
       getPaneVScrollState(pane).hoveredCardPath = card.path;
-      showFlowVertIndicator(pane, section, card, tab, pane.clientHeight || paneHeight, state, false);
+      showFlowVertIndicator(
+        pane,
+        section,
+        card,
+        tab,
+        pane.parentElement?.clientHeight || paneHeight,
+        state,
+        false,
+      );
     });
     section.addEventListener("mouseleave", () => {
       const pane = section.closest<HTMLElement>(".wfb-pane");
@@ -956,7 +1115,7 @@ function renderCard(
     const count = document.createElement("span");
     count.className = "wfb-card-count";
     count.textContent = String(card.totalCount);
-    if (isWindowed) count.title = "마우스 휠로 카드 내부 스크롤 (Shift+휠: 보드 가로 스크롤)";
+    if (isWindowed) count.title = "포커스 후 휠로 카드 내부 스크롤 (기본 휠: 보드 가로 스크롤)";
     header.appendChild(count);
 
     section.appendChild(header);
@@ -1005,7 +1164,7 @@ function renderCard(
     const count = document.createElement("span");
     count.className = "wfb-card-count";
     count.textContent = String(card.totalCount);
-    if (isWindowed) count.title = "마우스 휠로 카드 내부 스크롤 (Shift+휠: 보드 가로 스크롤)";
+    if (isWindowed) count.title = "포커스 후 휠로 카드 내부 스크롤 (기본 휠: 보드 가로 스크롤)";
     header.appendChild(count);
 
     const enterBtn = document.createElement("button");
@@ -1036,7 +1195,7 @@ function renderCard(
 
     section.appendChild(body);
     section.appendChild(
-      renderCardFooter(card, flatRows, offset, limit, sizeCfg, body, section, tab, state, cb),
+      renderCardFooter(card, flatRows, offset, limit, paneHeight, sizeCfg, body, section, tab, state, cb),
     );
   }
 
@@ -1085,6 +1244,7 @@ function renderCardFooter(
   flatRows: FlatCardRow[],
   offset: number,
   currentLimit: number,
+  paneHeight: number,
   sizeCfg: CardSizeConfig,
   bodyEl: HTMLElement,
   cardEl: HTMLElement,
@@ -1095,6 +1255,16 @@ function renderCardFooter(
   const footer = document.createElement("div");
   footer.className = "wfb-card-footer";
 
+  const footerMetrics = computeFlowColumnMetrics(paneHeight);
+  const renderedRowsForPad =
+    sizeCfg.locked && Number.isFinite(currentLimit)
+      ? currentLimit
+      : Math.max(1, Math.min(flatRows.length, currentLimit));
+  const initialFooterPad = computeMultiColFooterPadPx(renderedRowsForPad, footerMetrics);
+  if (initialFooterPad > 0) {
+    footer.style.marginTop = `${2 + initialFooterPad}px`;
+  }
+
   // [ID 4.1.8] 아래에 스크롤할 항목이 남아 있을 때만 평소 표시되는 무간섭 가로 점 3개(···)
   const moreDots = document.createElement("span");
   moreDots.className = "wfb-more-dots";
@@ -1104,10 +1274,11 @@ function renderCardFooter(
   moreDots.appendChild(document.createElement("span"));
   footer.appendChild(moreDots);
 
+  // [ID 4.1.2] 창 높이 연동 상대 비율 프리셋 (1/3열 · 1/2열 · 1열 · ∞)
   const presets: Array<{ id: CardSizePreset; label: string; title: string }> = [
-    { id: "s", label: "소", title: "소 (4줄)" },
-    { id: "m", label: "중", title: "중 (기본 15줄)" },
-    { id: "l", label: "대", title: "대 (1열 꽉참)" },
+    { id: "s", label: "1/3", title: "1/3열 (1열에 카드 3개 맞춤)" },
+    { id: "m", label: "1/2", title: "1/2열 (기본 · 1열에 카드 2개 맞춤)" },
+    { id: "l", label: "1열", title: "1열 꽉참 (창 높이에 자동 맞춤)" },
     { id: "inf", label: "∞", title: "전체 자동 확장" },
   ];
 
@@ -1142,6 +1313,7 @@ function renderCardFooter(
     const nextPreset: CardSizePreset = nextLocked && sizeCfg.preset === "inf" ? "l" : sizeCfg.preset;
     cb.onUpdateCardSize(card.path, {
       preset: nextPreset,
+      colRatio: sizeCfg.colRatio,
       rows: sizeCfg.rows,
       locked: nextLocked,
     });
@@ -1179,34 +1351,66 @@ function renderCardFooter(
   const dragHandle = document.createElement("button");
   dragHandle.type = "button";
   dragHandle.className = "wfb-height-drag";
-  const renderDragLabel = (rows?: number) => {
+  const renderDragLabel = (labelText?: string) => {
     dragHandle.textContent = "";
     dragHandle.appendChild(createIcon("chevrons-up-down", 11));
-    if (rows !== undefined) {
+    if (labelText) {
       const s = document.createElement("span");
-      s.textContent = `${rows}줄`;
+      s.textContent = labelText;
       dragHandle.appendChild(s);
     }
   };
-  renderDragLabel(sizeCfg.preset === "custom" ? (sizeCfg.rows ?? 15) : undefined);
-  dragHandle.title = "상하 드래그로 카드 표시 줄 수 조절";
+  if (sizeCfg.preset === "custom") {
+    if (typeof sizeCfg.colRatio === "number" && Number.isFinite(sizeCfg.colRatio)) {
+      renderDragLabel(formatColRatio(sizeCfg.colRatio));
+      dragHandle.title = `수동 상대 높이: ${formatColRatio(sizeCfg.colRatio)} (현재 ${currentLimit}줄) · 상하 드래그로 조절`;
+    } else {
+      const fallbackRows = sizeCfg.rows ?? 15;
+      renderDragLabel(`${fallbackRows}줄`);
+      dragHandle.title = `수동 높이: ${fallbackRows}줄 · 상하 드래그로 상대 비율 조절`;
+    }
+  } else {
+    renderDragLabel(undefined);
+    dragHandle.title = "상하 드래그로 카드 상대 높이(열 비율) 조절";
+  }
+
   dragHandle.addEventListener("mousedown", (e) => {
     e.preventDefault();
     e.stopPropagation();
     const startY = e.clientY;
-    const initialRows = Number.isFinite(currentLimit) ? currentLimit : Math.max(4, Math.min(40, flatRows.length));
+    // [ID 4.1.2] 렌더러와 완전히 동일한 컨테이너 높이 기준 사용 -> 드래그 종료 시 줄 수 늘어남(불일치) 원천 제거
+    const liveContainerHeight =
+      cardEl.closest<HTMLElement>(".wfb-pane")?.parentElement?.clientHeight || paneHeight;
+    const metrics = computeFlowColumnMetrics(liveContainerHeight);
+    const initialRows = avoidOrphanFooterRows(
+      Number.isFinite(currentLimit) ? currentLimit : Math.max(4, Math.min(40, flatRows.length)),
+      metrics,
+      false,
+    );
     let currentRows = initialRows;
+    let currentRatio = rowsToColRatio(currentRows, metrics);
     cardEl.classList.add("is-height-dragging");
     document.body.classList.add("is-row-resizing");
 
     const onMove = (moveEvent: MouseEvent) => {
       const deltaRows = Math.round((moveEvent.clientY - startY) / ROW_HEIGHT_PX);
-      const nextRows = Math.max(2, Math.min(200, initialRows + deltaRows));
+      const rawNext = Math.max(2, Math.min(200, initialRows + deltaRows));
+      // 고아 푸터 경계(예: 2열 끝자락 푸터만 3열로 밀리는 1줄)를 드래그 방향에 맞춰 매끄럽게 건너뜀
+      const nextRows = avoidOrphanFooterRows(rawNext, metrics, rawNext > currentRows);
       if (nextRows === currentRows) return;
       currentRows = nextRows;
-      const liveCfg: CardSizeConfig = { preset: "custom", rows: currentRows, locked: true };
+      currentRatio = rowsToColRatio(currentRows, metrics);
+      const liveCfg: CardSizeConfig = {
+        preset: "custom",
+        colRatio: currentRatio,
+        rows: currentRows,
+        locked: true,
+      };
       populateCardBody(bodyEl, flatRows, offset, currentRows, liveCfg, card.path, tab, state, cb);
-      renderDragLabel(currentRows);
+      const livePad = computeMultiColFooterPadPx(currentRows, metrics);
+      footer.style.marginTop = livePad > 0 ? `${2 + livePad}px` : "";
+      renderDragLabel(`${formatColRatio(currentRatio)}(${currentRows})`);
+      forceCleanFlowReflow(cardEl);
     };
 
     const onUp = () => {
@@ -1214,7 +1418,12 @@ function renderCardFooter(
       document.body.classList.remove("is-row-resizing");
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
-      cb.onUpdateCardSize(card.path, { preset: "custom", rows: currentRows, locked: true });
+      cb.onUpdateCardSize(card.path, {
+        preset: "custom",
+        colRatio: currentRatio,
+        rows: currentRows,
+        locked: true,
+      });
     };
 
     window.addEventListener("mousemove", onMove);
