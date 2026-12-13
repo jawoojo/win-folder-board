@@ -815,15 +815,19 @@ async function bulkFoldSubfolders(expand: boolean): Promise<void> {
   syncDirectoryWatcher();
 }
 
-// [ID 2.5] Windows 원본 셸 우클릭 메뉴 호출 헬퍼 -> 명령 실행 시 보드 자동 동기화
-async function openWindowsShellContextMenu(paths: string[], extended: boolean): Promise<void> {
+// [ID 2.5] Windows 원본 셸 우클릭 메뉴 호출 헬퍼 -> background=true 시 폴더 배경('새로 만들기') 메뉴 호출
+async function openWindowsShellContextMenu(
+  paths: string[],
+  extended: boolean,
+  background = false,
+): Promise<void> {
   if (state.basecamp?.platform !== "windows") {
     showToast("Windows 원본 셸 메뉴(IContextMenu)는 Windows PC에서 지원됩니다");
     return;
   }
   if (paths.length === 0) return;
   try {
-    const invoked = await showNativeContextMenu(paths, extended);
+    const invoked = await showNativeContextMenu(paths, extended, background);
     if (invoked) {
       window.setTimeout(() => {
         void refreshVisibleTabs();
@@ -837,6 +841,7 @@ async function openWindowsShellContextMenu(paths: string[], extended: boolean): 
 // [ID 6.3] 0ms 하이브리드 우클릭 컨텍스트 메뉴 빌더 (설정에서 Windows 원본 기본 전환 지원)
 function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
   const active = getActiveTab(state);
+  const isBackgroundTarget = target.kind === "card-empty" || target.kind === "empty";
 
   // [ID 2.5 / 6.3] 하이브리드 모드: Shift+우클릭 = 원본 셸 메뉴 / 원본 기본 모드: 일반 우클릭 = 원본 셸 메뉴
   const useNativeShell =
@@ -844,6 +849,14 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
     (state.contextMenuMode === "native" ? !e.shiftKey : e.shiftKey);
 
   if (useNativeShell) {
+    if (isBackgroundTarget) {
+      const bgDir = target.parentPath || target.cardPath || active?.rootPath || "";
+      if (bgDir) {
+        void openWindowsShellContextMenu([bgDir], e.shiftKey, true);
+      }
+      return;
+    }
+
     let nativePaths: string[] = [];
     if (target.kind === "row" && target.entry) {
       const isMulti = state.selectedPaths.size >= 2 && state.selectedPaths.has(target.entry.path);
@@ -853,7 +866,7 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
     } else if (target.parentPath || active?.rootPath) {
       nativePaths = [target.parentPath || active!.rootPath];
     }
-    void openWindowsShellContextMenu(nativePaths, e.shiftKey);
+    void openWindowsShellContextMenu(nativePaths, e.shiftKey, false);
     return;
   }
 
@@ -990,8 +1003,56 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
     items.push({
       label: "Windows 원본 메뉴 더보기 ▸",
       shortcut: "Shift+우클릭",
-      onSelect: () => void openWindowsShellContextMenu(actionPaths, false),
+      onSelect: () => void openWindowsShellContextMenu(actionPaths, false, false),
     });
+  } else if (target.kind === "card-empty" || target.kind === "empty") {
+    // [ID 6.3] 카드 내부 빈 공간 / 보드 빈 캔버스 우클릭 -> 새로 만들기·붙여넣기·정렬·배경 원본 메뉴 전용
+    const destDir = target.parentPath || target.cardPath || active?.rootPath || "";
+    items.push({
+      label: "새 파일",
+      shortcut: "N",
+      icon: "file-plus",
+      onSelect: () => promptNewFileIn(destDir),
+    });
+    items.push({
+      label: "새 폴더",
+      shortcut: "Shift+N",
+      icon: "folder-plus",
+      onSelect: () => promptNewFolderIn(destDir),
+    });
+    if (canShowPaste && destDir) {
+      items.push({
+        label: "붙여넣기",
+        shortcut: "Ctrl+V",
+        icon: "clipboard",
+        onSelect: () => void performPasteInto(destDir),
+      });
+    }
+
+    if (target.kind === "card-empty" && target.cardPath) {
+      const curSort = resolveFolderSortMode(state, target.cardPath);
+      items.push({ separator: true });
+      items.push({
+        label: curSort === "modified" ? "이 폴더 정렬: 이름순으로 변경" : "이 폴더 정렬: 최근 수정순으로 변경",
+        icon: curSort === "modified" ? "arrow-down-az" : "clock",
+        onSelect: () => toggleCardSortMode(target.cardPath, false),
+      });
+    }
+
+    if (destDir) {
+      items.push({ separator: true });
+      items.push({
+        label: "탐색기에서 보기",
+        icon: "external-link",
+        onSelect: () => void revealItem(destDir),
+      });
+      items.push({ separator: true });
+      items.push({
+        label: "Windows 원본 메뉴 더보기 ▸",
+        shortcut: "Shift+우클릭",
+        onSelect: () => void openWindowsShellContextMenu([destDir], false, true),
+      });
+    }
   } else {
     const destDir = target.parentPath || active?.rootPath || "";
     const isRealFolderCard = target.kind === "card" && target.card && !target.card.isRootFiles;
@@ -1769,6 +1830,33 @@ function createBoardCallbacks(): FlowBoardCallbacks {
       state.renamingPath = null;
       renderAll();
     },
+    onEmptyAreaClick: (tabId, cardPath) => {
+      const tab = state.tabs.find((t) => t.id === tabId);
+      let changed = false;
+      if (state.selectedPaths.size > 0) {
+        state.selectedPaths.clear();
+        state.selectionAnchorPath = null;
+        changed = true;
+      }
+      if (tab && cardPath && tab.focusedCardPath !== cardPath) {
+        tab.focusedCardPath = cardPath;
+        tab.focusedItemPath = null;
+        state.inspectedEntry = null;
+        changed = true;
+      } else if (tab && tab.focusedItemPath !== null) {
+        tab.focusedItemPath = null;
+        state.inspectedEntry = null;
+        changed = true;
+      }
+      if (changed) {
+        boardPanesEl
+          .querySelectorAll<HTMLElement>(".wfb-row.is-selected")
+          .forEach((el) => el.classList.remove("is-selected"));
+        if (tab) applyFocusDom(boardPanesEl, tab, false);
+        renderFloatingBar();
+        renderStatusBar(statusBarEl, state);
+      }
+    },
     onContextMenu: (e, target) => {
       handleContextMenu(e, target);
     },
@@ -2123,6 +2211,21 @@ async function bootstrap(): Promise<void> {
         state,
         createBoardCallbacks(),
       );
+    },
+    // [ID 6.6] 빈 공간 사각형 드래그(마퀴) 다중 선택 동기화 -> 포커스·플로팅 바·상태바 즉시 갱신
+    onMarqueeSelectionUpdate: (tabId, lastCardPath, lastItemPath) => {
+      const tab = state.tabs.find((t) => t.id === tabId);
+      if (tab && lastCardPath && lastItemPath) {
+        tab.focusedCardPath = lastCardPath;
+        tab.focusedItemPath = lastItemPath;
+        state.selectionAnchorPath = lastItemPath;
+        state.inspectedEntry = findEntryByPath(state, tab, lastItemPath);
+        applyFocusDom(boardPanesEl, tab, false);
+      } else if (state.selectedPaths.size === 0) {
+        state.selectionAnchorPath = null;
+      }
+      renderFloatingBar();
+      renderStatusBar(statusBarEl, state);
     },
     // [ID 2.3] Windows 외부 앱(카카오톡·소통메신저·한글·탐색기) OLE DoDragDrop 첨부/이동 핸드오프
     onStartExternalDrag: async (paths) => {

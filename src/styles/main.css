@@ -1764,6 +1764,23 @@ body.is-pointer-dragging * {
   cursor: grabbing !important;
 }
 
+/* [ID 6.6] 빈 공간 사각형 드래그 다중 선택 (러버밴드/마퀴 선택 박스) */
+body.is-marquee-selecting,
+body.is-marquee-selecting * {
+  cursor: default !important;
+}
+
+.wfb-marquee-box {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 990;
+  pointer-events: none;
+  border: 1px solid rgba(75, 123, 184, 0.78);
+  background: rgba(75, 123, 184, 0.14);
+  border-radius: 3px;
+}
+
 .wfb-drag-ghost {
   position: fixed;
   top: 0;

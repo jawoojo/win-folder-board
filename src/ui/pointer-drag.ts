@@ -1,4 +1,5 @@
 import type { AppState } from "../state/store";
+import { isPointInRowEmptySpace } from "./flow-board";
 import { createIcon } from "./icons";
 
 const DRAG_THRESHOLD_PX = 5;
@@ -24,6 +25,12 @@ export interface PointerDragActions {
   onMoveItemsToFolder: (paths: string[], destDir: string) => void;
   onExpandSubfolder: (folderPath: string) => void;
   onScrollWindowedCard: (tabId: string, cardPath: string, deltaRows: number) => void;
+  // [ID 6.6] 빈 공간 사각형 드래그 다중 선택(마퀴) 완료/갱신 알림
+  onMarqueeSelectionUpdate?: (
+    tabId: string,
+    lastCardPath: string | null,
+    lastItemPath: string | null,
+  ) => void;
   // [ID 2.3] Windows 전용: 커서가 앱 창 경계를 벗어날 때 OLE DoDragDrop으로 즉시 핸드오프
   onStartExternalDrag?: (paths: string[]) => Promise<void> | void;
 }
@@ -44,6 +51,15 @@ type DragSource =
       label: string;
       isDir: boolean;
       sourceEl: HTMLElement;
+    }
+  | {
+      kind: "marquee";
+      paneEl: HTMLElement;
+      tabId: string;
+      additive: boolean;
+      initialSelection: Set<string>;
+      lastCardPath: string | null;
+      lastItemPath: string | null;
     };
 
 type PendingDrop =
@@ -133,6 +149,7 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
   let startX = 0;
   let startY = 0;
   let ghostEl: HTMLElement | null = null;
+  let marqueeEl: HTMLElement | null = null;
   let pendingDrop: PendingDrop | null = null;
   let suppressClickUntil = 0;
   let activePointerId: number | null = null;
@@ -181,13 +198,19 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
       ghostEl.remove();
       ghostEl = null;
     }
+    if (marqueeEl) {
+      marqueeEl.remove();
+      marqueeEl = null;
+    }
     if (source) {
-      source.sourceEl.classList.remove("is-dragging");
+      if (source.kind !== "marquee") {
+        source.sourceEl.classList.remove("is-dragging");
+      }
       source = null;
     }
     dragging = false;
     pendingDrop = null;
-    document.body.classList.remove("is-pointer-dragging");
+    document.body.classList.remove("is-pointer-dragging", "is-marquee-selecting");
   };
 
   // [ID 2.3] 내부 포인터 캡처 해제 후 Windows OLE DoDragDrop으로 매끄럽게 제어권 이양
@@ -221,13 +244,27 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     e.preventDefault();
   });
 
-  // 드래그 중 Esc 누르면 즉시 취소
+  // 드래그 중 Esc 누르면 즉시 취소 (마퀴 선택 중이면 드래그 전 선택 상태 복원)
   window.addEventListener(
     "keydown",
     (e) => {
       if (dragging && e.code === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        if (source?.kind === "marquee") {
+          const prevSel = source.initialSelection;
+          const paneEl = source.paneEl;
+          const tabId = source.tabId;
+          state.selectedPaths.clear();
+          prevSel.forEach((p) => state.selectedPaths.add(p));
+          paneEl.querySelectorAll<HTMLElement>(".wfb-row[data-item-path]").forEach((row) => {
+            const p = row.dataset.itemPath ?? "";
+            row.classList.toggle("is-selected", state.selectedPaths.has(p));
+          });
+          cleanup();
+          actions.onMarqueeSelectionUpdate?.(tabId, null, null);
+          return;
+        }
         cleanup();
       }
     },
@@ -245,7 +282,11 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     }
   });
 
-  const createGhost = (src: DragSource, x: number, y: number): HTMLElement => {
+  const createGhost = (
+    src: Exclude<DragSource, { kind: "marquee" }>,
+    x: number,
+    y: number,
+  ): HTMLElement => {
     const el = document.createElement("div");
     el.className = "wfb-drag-ghost";
     const iconName = src.kind === "card" ? "folder" : src.isDir ? "folder" : "file-text";
@@ -312,7 +353,7 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
   };
 
   const updateHoverTarget = (clientX: number, clientY: number) => {
-    if (!source) return;
+    if (!source || source.kind === "marquee") return;
     pendingDrop = null;
     clearAllDropHighlights();
 
@@ -434,14 +475,15 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     }
 
     const paneEl = target.closest<HTMLElement>(".wfb-pane");
+    if (!paneEl) return;
+    const tabId = paneEl.dataset.tabId ?? "";
     const cardEl = target.closest<HTMLElement>(".wfb-card");
-    if (!paneEl || !cardEl) return;
 
     const rootGrip = target.closest<HTMLElement>(".wfb-root-hover-grip");
     const cardHeader = target.closest<HTMLElement>(".wfb-card-header");
     const rowEl = target.closest<HTMLElement>(".wfb-row[data-item-path]");
 
-    if (rootGrip || cardHeader) {
+    if (cardEl && (rootGrip || cardHeader)) {
       const orderKey = cardEl.dataset.orderKey;
       const rootPath = paneEl.dataset.rootPath ?? "";
       if (!orderKey || !rootPath) return;
@@ -452,7 +494,7 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
         label: cardEl.dataset.cardName ?? "폴더",
         sourceEl: cardEl,
       };
-    } else if (rowEl) {
+    } else if (cardEl && rowEl && !isPointInRowEmptySpace(rowEl, e.clientX)) {
       const itemPath = rowEl.dataset.itemPath ?? "";
       const itemName = rowEl.dataset.itemName ?? "";
       const parentPath = rowEl.dataset.parentPath ?? cardEl.dataset.cardPath ?? "";
@@ -474,7 +516,16 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
         sourceEl: rowEl,
       };
     } else {
-      return;
+      // [ID 6.6] 카드 빈 여백 · 파일명 우측 빈 여백 · 스페이서 · 보드 빈 캔버스 -> 사각형 다중 선택(마퀴) 준비
+      source = {
+        kind: "marquee",
+        paneEl,
+        tabId,
+        additive: e.ctrlKey || e.metaKey,
+        initialSelection: new Set(state.selectedPaths),
+        lastCardPath: null,
+        lastItemPath: null,
+      };
     }
 
     startX = e.clientX;
@@ -497,9 +548,61 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
         // 합성 이벤트 등 캡처 불가 시 무시
       }
       window.getSelection()?.removeAllRanges();
-      document.body.classList.add("is-pointer-dragging");
-      source.sourceEl.classList.add("is-dragging");
-      ghostEl = createGhost(source, e.clientX, e.clientY);
+
+      if (source.kind === "marquee") {
+        document.body.classList.add("is-marquee-selecting");
+        marqueeEl = document.createElement("div");
+        marqueeEl.className = "wfb-marquee-box";
+        document.body.appendChild(marqueeEl);
+      } else {
+        document.body.classList.add("is-pointer-dragging");
+        source.sourceEl.classList.add("is-dragging");
+        ghostEl = createGhost(source, e.clientX, e.clientY);
+      }
+    }
+
+    if (source.kind === "marquee") {
+      // [ID 6.6] 마퀴 사각형 갱신 및 교차 행 O(N) 실시간 다중 선택
+      const left = Math.min(startX, e.clientX);
+      const right = Math.max(startX, e.clientX);
+      const top = Math.min(startY, e.clientY);
+      const bottom = Math.max(startY, e.clientY);
+
+      if (marqueeEl) {
+        marqueeEl.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+        marqueeEl.style.width = `${Math.max(1, Math.round(right - left))}px`;
+        marqueeEl.style.height = `${Math.max(1, Math.round(bottom - top))}px`;
+      }
+
+      const nextSelected = source.additive ? new Set(source.initialSelection) : new Set<string>();
+      let lastCardPath: string | null = null;
+      let lastItemPath: string | null = null;
+
+      source.paneEl.querySelectorAll<HTMLElement>(".wfb-row[data-item-path]").forEach((row) => {
+        const itemPath = row.dataset.itemPath;
+        if (!itemPath) return;
+        const r = row.getBoundingClientRect();
+        const hit =
+          r.width > 0 &&
+          r.height > 0 &&
+          r.left < right &&
+          r.right > left &&
+          r.top < bottom &&
+          r.bottom > top;
+        if (hit) {
+          nextSelected.add(itemPath);
+          lastCardPath = row.dataset.cardPath ?? null;
+          lastItemPath = itemPath;
+        }
+        row.classList.toggle("is-selected", nextSelected.has(itemPath));
+      });
+
+      state.selectedPaths.clear();
+      nextSelected.forEach((p) => state.selectedPaths.add(p));
+      source.lastCardPath = lastCardPath;
+      source.lastItemPath = lastItemPath;
+      actions.onMarqueeSelectionUpdate?.(source.tabId, lastCardPath, lastItemPath);
+      return;
     }
 
     // [ID 2.3] 파일·하위폴더 드래그 중 커서가 앱 창 경계를 벗어나면 즉시 Win32 OLE DoDragDrop으로 전환
@@ -531,6 +634,13 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     }
 
     suppressClickUntil = Date.now() + 90;
+    if (source.kind === "marquee") {
+      const { tabId, lastCardPath, lastItemPath } = source;
+      cleanup();
+      actions.onMarqueeSelectionUpdate?.(tabId, lastCardPath, lastItemPath);
+      return;
+    }
+
     const drop = pendingDrop;
     cleanup();
 

@@ -60,12 +60,14 @@ pub trait PlatformAdapter {
     }
 
     // [ID 2.5] OS 원본 우클릭 셸 메뉴 호출 (Windows: IContextMenu / IContextMenu3 + TrackPopupMenuEx)
+    // -> background=true 시 폴더 배경(새로 만들기·붙여넣기·속성) 메뉴, false 시 항목 메뉴
     // -> 반환값: true = 메뉴 항목 실행됨, false = 취소됨
     fn show_native_context_menu(
         &self,
         _hwnd_raw: isize,
         _paths: &[String],
         _extended: bool,
+        _background: bool,
     ) -> Result<bool, String> {
         Ok(false)
     }

@@ -171,12 +171,32 @@ function showFlowVertIndicator(
 }
 
 export interface ContextMenuTarget {
-  kind: "row" | "card" | "empty";
+  kind: "row" | "card" | "card-empty" | "empty";
   tabId: string;
   cardPath: string;
   parentPath: string;
   entry?: FsEntry;
   card?: FolderCard;
+}
+
+// [ID 6.3 / 6.6] 행 내 파일명 텍스트 우측 빈 여백 판별 공용 헬퍼
+// -> flow-board(좌클릭·더블클릭·우클릭)와 pointer-drag(러버밴드 다중 선택 시작)가 동일한 경계를 공유
+export function isPointInRowEmptySpace(rowEl: HTMLElement, clientX: number): boolean {
+  if (rowEl.querySelector(".wfb-inline-rename")) return false;
+  const enterBtn = rowEl.querySelector<HTMLElement>(".wfb-row-enter");
+  if (enterBtn) {
+    const er = enterBtn.getBoundingClientRect();
+    if (er.width > 0 && clientX >= er.left && clientX <= er.right) return false;
+  }
+  const nameText = rowEl.querySelector<HTMLElement>(".wfb-name-text");
+  if (!nameText) return false;
+  let contentRight = nameText.getBoundingClientRect().right + 12;
+  const pinEl = rowEl.querySelector<HTMLElement>(".wfb-pin-icon");
+  if (pinEl) {
+    const pr = pinEl.getBoundingClientRect();
+    if (pr.width > 0) contentRight = Math.max(contentRight, pr.right + 8);
+  }
+  return clientX > contentRight;
 }
 
 export interface FlowBoardCallbacks {
@@ -201,6 +221,7 @@ export interface FlowBoardCallbacks {
   onTogglePinItem: (parentPath: string, itemPath: string) => void;
   onCommitInlineRename: (oldPath: string, newName: string) => void;
   onCancelInlineRename: () => void;
+  onEmptyAreaClick: (tabId: string, cardPath: string | null) => void;
   onContextMenu: (e: MouseEvent, target: ContextMenuTarget) => void;
 }
 
@@ -427,6 +448,14 @@ function renderSinglePane(
       cardPath: tab.rootPath,
       parentPath: tab.rootPath,
     });
+  });
+
+  // [ID 6.6] 보드 빈 캔버스 좌클릭 -> 다중 선택 해제
+  pane.addEventListener("click", (e) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest(".wfb-card, .wfb-col-resizer")) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    cb.onEmptyAreaClick(tab.id, null);
   });
 
   // [ID 4.1.3] Flow 휠 라우팅 -> 일반 휠은 카드 내부 세로 스크롤 전용, Shift+휠(및 가로 휠)은 보드 가로 스크롤로 완전 통일
@@ -854,19 +883,29 @@ function renderCard(
     });
   }
 
-  // [ID 6.3] 카드 빈 영역/헤더 우클릭 컨텍스트 메뉴
+  // [ID 6.3] 카드 헤더 vs 카드 내부 빈 영역(스페이서·여백·비어 있음) 우클릭 구분
   section.addEventListener("contextmenu", (e) => {
-    if ((e.target as HTMLElement | null)?.closest(".wfb-row")) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest(".wfb-row")) return;
     e.preventDefault();
     e.stopPropagation();
+    const onHeader = Boolean(targetEl?.closest(".wfb-card-header"));
     cb.onFocusCardItem(tab.id, card.path, null);
     cb.onContextMenu(e, {
-      kind: "card",
+      kind: onHeader ? "card" : "card-empty",
       tabId: tab.id,
       cardPath: card.path,
       parentPath: card.path,
       card,
     });
+  });
+
+  // [ID 6.6] 카드 빈 공간(스페이서·여백·비어 있음) 좌클릭 -> 다중 선택 해제
+  section.addEventListener("click", (e) => {
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest(".wfb-row, .wfb-card-header, button, input, .wfb-root-hover-zone")) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    cb.onEmptyAreaClick(tab.id, card.path);
   });
 
   if (card.isRootFiles && !isRootMoved) {
@@ -1228,10 +1267,21 @@ function createEntryRow(
     row.appendChild(guides);
   }
 
-  // [ID 6.3] 개별 항목 우클릭 컨텍스트 메뉴
+  // [ID 6.3] 개별 항목 우클릭 vs 파일명 우측 빈 여백 우클릭 구분
   row.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (isPointInRowEmptySpace(row, e.clientX)) {
+      const cardObj = tab.snapshot?.cards.find((c) => c.path === cardPath);
+      cb.onContextMenu(e, {
+        kind: "card-empty",
+        tabId: tab.id,
+        cardPath,
+        parentPath,
+        card: cardObj,
+      });
+      return;
+    }
     cb.onContextMenu(e, {
       kind: "row",
       tabId: tab.id,
@@ -1248,6 +1298,12 @@ function createEntryRow(
     if (isRenaming) return;
     const ctrl = e.ctrlKey || e.metaKey;
     const shift = e.shiftKey;
+    if (isPointInRowEmptySpace(row, e.clientX)) {
+      if (!ctrl && !shift) {
+        cb.onEmptyAreaClick(tab.id, cardPath);
+      }
+      return;
+    }
     if (ctrl || shift) {
       e.preventDefault();
       cb.onSelectRowClick(tab.id, cardPath, entry, allCardRows, { ctrl, shift });
@@ -1259,7 +1315,8 @@ function createEntryRow(
     }
   });
 
-  row.addEventListener("dblclick", () => {
+  row.addEventListener("dblclick", (e) => {
+    if (isPointInRowEmptySpace(row, e.clientX)) return;
     if (!isRenaming && !entry.isDir) {
       cb.onOpenFile(entry);
     }

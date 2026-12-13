@@ -340,12 +340,13 @@ pub async fn start_external_drag(
     .map_err(|e| format!("외부 드래그 대기 실패: {e}"))?
 }
 
-// [ID 2.5] Windows 원본 셸 우클릭 컨텍스트 메뉴 호출 (메인 UI 스레드에서 IContextMenu3 + TrackPopupMenuEx 실행)
+// [ID 2.5] Windows 원본 셸 우클릭 컨텍스트 메뉴 호출 (background=true 시 폴더 배경 '새로 만들기' 메뉴)
 #[tauri::command]
 pub async fn show_native_context_menu(
     window: WebviewWindow,
     paths: Vec<String>,
     extended: bool,
+    background: Option<bool>,
 ) -> Result<bool, String> {
     if paths.is_empty() {
         return Ok(false);
@@ -356,10 +357,16 @@ pub async fn show_native_context_menu(
     #[cfg(not(target_os = "windows"))]
     let hwnd_raw: isize = 0;
 
+    let is_background = background.unwrap_or(false);
     let (tx, rx) = std::sync::mpsc::channel::<Result<bool, String>>();
     window
         .run_on_main_thread(move || {
-            let res = platform::current().show_native_context_menu(hwnd_raw, &paths, extended);
+            let res = platform::current().show_native_context_menu(
+                hwnd_raw,
+                &paths,
+                extended,
+                is_background,
+            );
             let _ = tx.send(res);
         })
         .map_err(|e| format!("원본 메뉴 스레드 전환 실패: {e}"))?;

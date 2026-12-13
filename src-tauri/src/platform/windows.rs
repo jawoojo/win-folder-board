@@ -819,17 +819,63 @@ fn build_shell_context_menu(main_hwnd: HWND, paths: &[String]) -> Result<IContex
     }
 }
 
+// [ID 2.5] 폴더 빈 공간 우클릭 전용 배경 IContextMenu (새로 만들기·여기에 붙여넣기·터미널 열기·속성)
+fn build_shell_background_context_menu(
+    main_hwnd: HWND,
+    dir_path: &str,
+) -> Result<IContextMenu, String> {
+    if dir_path.is_empty() || !Path::new(dir_path).is_dir() {
+        return Err("배경 메뉴를 열 수 있는 유효한 폴더가 아닙니다.".into());
+    }
+
+    let wide = to_wide_null(dir_path);
+    let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+    unsafe {
+        SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None)
+            .map_err(|e| format!("폴더 경로 해석 실패: {e}"))?;
+    }
+    if pidl.is_null() {
+        return Err("폴더 PIDL 생성 실패".into());
+    }
+    let pidl_guard = PidlGuard(pidl);
+
+    let desktop: IShellFolder =
+        unsafe { SHGetDesktopFolder().map_err(|e| format!("데스크톱 셸 조회 실패: {e}"))? };
+    let is_desktop = unsafe { (*pidl_guard.0).mkid.cb == 0 };
+    let folder: IShellFolder = if is_desktop {
+        desktop
+    } else {
+        unsafe {
+            desktop
+                .BindToObject(pidl_guard.0, None)
+                .map_err(|e| format!("폴더 셸 바인딩 실패: {e}"))?
+        }
+    };
+
+    unsafe {
+        folder
+            .CreateViewObject::<_, IContextMenu>(main_hwnd)
+            .map_err(|e| format!("Windows 폴더 배경 메뉴 획득 실패: {e}"))
+    }
+}
+
 fn run_native_context_menu(
     hwnd_raw: isize,
     paths: &[String],
     extended: bool,
+    background: bool,
 ) -> Result<bool, String> {
     unsafe {
         let _ = OleInitialize(None);
     }
 
     let main_hwnd = HWND(hwnd_raw as *mut _);
-    let cm = build_shell_context_menu(main_hwnd, paths)?;
+    let cm = if background {
+        let dir = paths.first().map(|s| s.as_str()).unwrap_or("");
+        build_shell_background_context_menu(main_hwnd, dir)?
+    } else {
+        build_shell_context_menu(main_hwnd, paths)?
+    };
 
     let hmenu = HmenuGuard(
         unsafe { CreatePopupMenu() }.map_err(|e| format!("팝업 메뉴 생성 실패: {e}"))?,
@@ -906,12 +952,26 @@ fn run_native_context_menu(
     }
 
     let verb_offset = (cmd_id - CMD_FIRST) as usize;
+    let dir_wide = if background {
+        paths.first().map(|p| to_wide_null(p))
+    } else {
+        paths
+            .first()
+            .and_then(|p| Path::new(p).parent())
+            .map(|p| to_wide_null(&p.to_string_lossy()))
+    };
+    let dir_w_ptr = dir_wide
+        .as_ref()
+        .map(|v| PCWSTR(v.as_ptr()))
+        .unwrap_or(PCWSTR::null());
+
     let ici = CMINVOKECOMMANDINFOEX {
         cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
         fMask: SEE_MASK_UNICODE | CMIC_MASK_PTINVOKE,
         hwnd: main_hwnd,
         lpVerb: PCSTR(verb_offset as *const u8),
         lpVerbW: PCWSTR(verb_offset as *const u16),
+        lpDirectoryW: dir_w_ptr,
         nShow: SW_SHOWNORMAL.0,
         ptInvoke: pt,
         ..Default::default()
@@ -1237,8 +1297,9 @@ impl PlatformAdapter for WindowsAdapter {
         hwnd_raw: isize,
         paths: &[String],
         extended: bool,
+        background: bool,
     ) -> Result<bool, String> {
-        run_native_context_menu(hwnd_raw, paths, extended)
+        run_native_context_menu(hwnd_raw, paths, extended, background)
     }
 
     fn on_hide_to_tray(&self) {}
