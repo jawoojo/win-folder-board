@@ -50,6 +50,7 @@ export function serializeState(state: AppState): PersistedState {
     flowCols: state.flowCols,
     globalHotkey: state.globalHotkey,
     traySuspendEnabled: state.traySuspendEnabled,
+    autoFocusSearchOnSummon: state.autoFocusSearchOnSummon,
     pinnedTabOpensNewTab: state.pinnedTabOpensNewTab,
     contextMenuMode: state.contextMenuMode,
     sidebarOpen: state.sidebarOpen,
@@ -122,6 +123,9 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
     }
     if (typeof parsed.traySuspendEnabled === "boolean") {
       state.traySuspendEnabled = parsed.traySuspendEnabled;
+    }
+    if (typeof parsed.autoFocusSearchOnSummon === "boolean") {
+      state.autoFocusSearchOnSummon = parsed.autoFocusSearchOnSummon;
     }
     if (typeof parsed.pinnedTabOpensNewTab === "boolean") {
       state.pinnedTabOpensNewTab = parsed.pinnedTabOpensNewTab;

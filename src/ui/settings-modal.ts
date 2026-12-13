@@ -5,6 +5,7 @@ import { createIcon } from "./icons";
 
 export interface SettingsModalCallbacks {
   onApplyGlobalHotkey: (shortcut: string) => Promise<boolean>;
+  onToggleAutoFocusSearchOnSummon: (enabled: boolean) => void;
   onToggleTraySuspend: (enabled: boolean) => Promise<void>;
   onTogglePinnedTabNewTab: (enabled: boolean) => void;
   onChangeContextMenuMode: (mode: ContextMenuMode) => void;
@@ -262,6 +263,17 @@ function rerenderModalBody(): void {
       "글로벌 호출 단축키",
       "어느 앱에서나 보드를 즉시 불러오거나 숨깁니다. 다른 앱과 충돌 시 클릭해 변경하세요.",
       hotkeyCtrl,
+    ),
+  );
+
+  sec1.appendChild(
+    createSettingRow(
+      "호출 시 검색창 자동 포커스",
+      "단축키·트레이로 보드를 불러올 때 검색창에 즉시 포커스합니다. ↓ 키로 파일 목록 탐색으로 바로 넘어갑니다.",
+      createToggleSwitch(state.autoFocusSearchOnSummon, (next) => {
+        cb.onToggleAutoFocusSearchOnSummon(next);
+        rerenderModalBody();
+      }),
     ),
   );
 

@@ -7,6 +7,7 @@ export interface SearchOverlayCallbacks {
   getActiveRootPath: () => string | null;
   onOpenHit: (hit: SearchHit) => void;
   onJumpToHit: (hit: SearchHit) => void;
+  onExitToBoard?: () => void;
 }
 
 export interface SearchController {
@@ -193,24 +194,51 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
     el.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
 
+      const hasActiveHits = hits.length > 0 && el.value.trim().length > 0;
+
       if (e.code === "Escape") {
         e.preventDefault();
         clearAndClose();
+        cb.onExitToBoard?.();
         return;
       }
-      if (e.code === "ArrowDown" && hits.length > 0) {
+      // [ID 5.4] Everything 스타일: 검색어가 비어 있거나 결과가 없을 때 ↓ / Tab으로 즉시 보드 키보드 탐색 진입
+      if (e.code === "ArrowDown") {
         e.preventDefault();
-        selectedIdx = (selectedIdx + 1) % hits.length;
-        updateSelectedClass();
+        if (hasActiveHits) {
+          selectedIdx = (selectedIdx + 1) % hits.length;
+          updateSelectedClass();
+        } else {
+          if (debounceTimer !== null) {
+            window.clearTimeout(debounceTimer);
+            debounceTimer = null;
+          }
+          el.blur();
+          close();
+          cb.onExitToBoard?.();
+        }
         return;
       }
-      if (e.code === "ArrowUp" && hits.length > 0) {
+      if (e.code === "Tab" && !e.shiftKey && !hasActiveHits) {
         e.preventDefault();
-        selectedIdx = (selectedIdx - 1 + hits.length) % hits.length;
-        updateSelectedClass();
+        if (debounceTimer !== null) {
+          window.clearTimeout(debounceTimer);
+          debounceTimer = null;
+        }
+        el.blur();
+        close();
+        cb.onExitToBoard?.();
         return;
       }
-      if (e.code === "Enter" && hits.length > 0) {
+      if (e.code === "ArrowUp") {
+        if (hasActiveHits) {
+          e.preventDefault();
+          selectedIdx = (selectedIdx - 1 + hits.length) % hits.length;
+          updateSelectedClass();
+        }
+        return;
+      }
+      if (e.code === "Enter" && hasActiveHits) {
         e.preventDefault();
         const chosen = hits[selectedIdx];
         if (!chosen) return;

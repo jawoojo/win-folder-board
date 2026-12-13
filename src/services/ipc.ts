@@ -171,6 +171,17 @@ export async function onFsChanged(handler: (watchedRoots: string[]) => void): Pr
   return unlisten;
 }
 
+// [ID 5.4] 글로벌 단축키·트레이로 보드 창이 호출되었을 때의 이벤트 구독 (검색창 자동 포커스용)
+export async function onBoardSummoned(handler: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const unlisten = await listen("board-summoned", () => {
+    handler();
+  });
+  return unlisten;
+}
+
 const PREVIEW_STORAGE_KEY = "win-folder-board-state-v1";
 
 // [ID 7.1] 영속 상태 불러오기 (브라우저 미리보기 모드에서는 localStorage 폴백)

@@ -177,6 +177,39 @@ function ensureInitialFocus(pane: HTMLElement, tab: TabState): boolean {
   return true;
 }
 
+// [ID 5.4] 검색창에서 ↓ / Esc / Tab으로 보드에 진입할 때 기존 유효 포커스 유지 또는 첫 번째 항목 즉시 포커스
+export function focusBoardFromOutside(boardPanesEl: HTMLElement, state: AppState, tab: TabState): boolean {
+  const pane = getActivePaneEl(boardPanesEl, tab.id);
+  if (!pane) return false;
+
+  let hasValidFocus = false;
+  if (tab.focusedCardPath) {
+    const cardEl = pane.querySelector<HTMLElement>(
+      `.wfb-card[data-card-path="${CSS.escape(tab.focusedCardPath)}"]`,
+    );
+    if (cardEl) {
+      if (tab.focusedItemPath === null) {
+        hasValidFocus = cardEl.dataset.isRootFiles !== "1";
+      } else {
+        hasValidFocus =
+          cardEl.querySelector<HTMLElement>(
+            `.wfb-row[data-item-path="${CSS.escape(tab.focusedItemPath)}"]`,
+          ) !== null;
+      }
+    }
+  }
+
+  if (!hasValidFocus) {
+    tab.focusedCardPath = null;
+    tab.focusedItemPath = null;
+    if (!ensureInitialFocus(pane, tab)) return false;
+  }
+
+  state.inspectedEntry = findEntryByPath(state, tab, tab.focusedItemPath);
+  applyFocusDom(boardPanesEl, tab, true);
+  return true;
+}
+
 function setFocus(state: AppState, tab: TabState, target: FocusTarget, actions: KeyboardActions): void {
   tab.focusedCardPath = target.cardPath;
   tab.focusedItemPath = target.itemPath;

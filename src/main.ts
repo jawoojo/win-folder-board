@@ -9,6 +9,7 @@ import {
   getClipboardFiles,
   loadBoardSnapshot,
   moveEntries,
+  onBoardSummoned,
   onFsChanged,
   openItem,
   openRecycleBin,
@@ -63,7 +64,7 @@ import type { ContextMenuTarget, FlowBoardCallbacks } from "./ui/flow-board";
 import { computeCardRowLimit, renderBoardPanes, scrollCardWindowInPlace } from "./ui/flow-board";
 import { createHighlightPalette } from "./ui/highlight-palette";
 import { createIcon } from "./ui/icons";
-import { applyFocusDom, bindKeyboardNavigation } from "./ui/keyboard";
+import { applyFocusDom, bindKeyboardNavigation, focusBoardFromOutside } from "./ui/keyboard";
 import { openNamePromptModal } from "./ui/name-modal";
 import { bindPointerDrag } from "./ui/pointer-drag";
 import { togglePopoverMenu } from "./ui/popover";
@@ -151,6 +152,13 @@ function resolveFocusedTargetDir(): string | null {
 // [ID 5.4] 보드 내 초고속 검색 컨트롤러 (Rust 인메모리 + 한글 초성 검색)
 const searchController = createSearchController({
   getActiveRootPath: () => getActiveTab(state)?.rootPath ?? null,
+  onExitToBoard: () => {
+    const active = getActiveTab(state);
+    if (!active) return;
+    if (focusBoardFromOutside(boardPanesEl, state, active)) {
+      renderStatusBar(statusBarEl, state);
+    }
+  },
   onOpenHit: (hit: SearchHit) => {
     const active = getActiveTab(state);
     if (hit.entry.isDir && active) {
@@ -1286,6 +1294,13 @@ function openSettingsDialog(): void {
         showToast(String(err));
         return false;
       }
+    },
+    onToggleAutoFocusSearchOnSummon: (enabled) => {
+      state.autoFocusSearchOnSummon = enabled;
+      scheduleSave(state);
+      showToast(
+        enabled ? "호출 시 검색창 자동 포커스 켜짐" : "호출 시 검색창 자동 포커스 꺼짐",
+      );
     },
     onToggleTraySuspend: async (enabled) => {
       state.traySuspendEnabled = enabled;
@@ -2616,6 +2631,22 @@ async function bootstrap(): Promise<void> {
     if (secondary && secondary.id !== active?.id && watchedRoots.includes(secondary.rootPath)) {
       void refreshTabQuietly(secondary.id);
     }
+  });
+
+  // [ID 5.4] 글로벌 단축키·트레이 호출 시 Everything 스타일 검색창 자동 포커스
+  await onBoardSummoned(() => {
+    if (!state.autoFocusSearchOnSummon) return;
+    if (isSettingsModalOpen() || isShortcutModalOpen() || state.renamingPath) return;
+    if (addressBarEditing) {
+      addressBarEditing = false;
+      renderToolbar();
+    }
+    closeContextMenu();
+    highlightPalette.close();
+    searchController.focusSearch();
+    window.requestAnimationFrame(() => {
+      searchController.focusSearch();
+    });
   });
 
   state.basecamp = await getBasecampInfo();

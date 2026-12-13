@@ -87,6 +87,8 @@ export interface AppState {
   // [ID 1.2 / 1.3] 글로벌 호출 단축키 (빈 문자열=사용 안 함) 및 트레이 숨김 시 WebView2 초절전 옵션(기본 OFF)
   globalHotkey: string;
   traySuspendEnabled: boolean;
+  // [ID 5.4] 글로벌 단축키·트레이 호출 시 상단 검색창 자동 포커스 (Everything 스타일, 기본 ON)
+  autoFocusSearchOnSummon: boolean;
   // [ID 6.3] 우클릭 기본 메뉴 모드 ("hybrid"=0ms 전용 메뉴 / "native"=Windows 원본 셸 메뉴)
   contextMenuMode: ContextMenuMode;
   // [ID 4.6] Flow 카드 내 5글자 압축 날짜 표시 토글
@@ -173,6 +175,7 @@ export function createInitialState(): AppState {
     pinnedTabOpensNewTab: true,
     globalHotkey: DEFAULT_GLOBAL_HOTKEY,
     traySuspendEnabled: false,
+    autoFocusSearchOnSummon: true,
     contextMenuMode: "hybrid",
     showCompactDate: false,
     theme: "system",

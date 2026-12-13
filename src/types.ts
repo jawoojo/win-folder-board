@@ -82,6 +82,7 @@ export interface PersistedState {
   flowCols?: number;
   globalHotkey?: string;
   traySuspendEnabled?: boolean;
+  autoFocusSearchOnSummon?: boolean;
   pinnedTabOpensNewTab?: boolean;
   contextMenuMode?: ContextMenuMode;
   sidebarOpen: boolean;
