@@ -26,6 +26,12 @@ fn window_state_file_path() -> Result<PathBuf, String> {
     Ok(base.join("WinFolderBoard").join("window-state.json"))
 }
 
+// [ID 5.4] 검색 인덱스 디스크 캐시 경로 -> 앱 재시작 시 어제 수첩을 0.02초 만에 재활용
+fn search_cache_file_path() -> Result<PathBuf, String> {
+    let base = dirs::config_dir().ok_or_else(|| "OS 설정 디렉토리를 찾을 수 없습니다.".to_string())?;
+    Ok(base.join("WinFolderBoard").join("search-cache.json"))
+}
+
 // [ID 7.1] 영속 상태 JSON 읽기 (최초 실행 시 None 반환)
 pub fn read_state_json() -> Result<Option<String>, String> {
     let path = state_file_path()?;
@@ -83,6 +89,32 @@ pub fn save_window_bounds(bounds: &WindowBounds) -> Result<(), String> {
     }
 
     fs::rename(&tmp_path, &path).map_err(|e| format!("window-state.json 교체 실패: {e}"))
+}
+
+// [ID 5.4] 검색 인덱스 디스크 캐시 읽기 (최초 실행 또는 손상 시 None 반환)
+pub fn read_search_cache_json() -> Option<String> {
+    let path = search_cache_file_path().ok()?;
+    if !path.exists() {
+        return None;
+    }
+    fs::read_to_string(&path).ok()
+}
+
+// [ID 5.4] 검색 인덱스 디스크 캐시 원자적 저장 (Windows 파일 교체 안전 분기 유지)
+pub fn write_search_cache_json(json: &str) -> Result<(), String> {
+    let path = search_cache_file_path()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("설정 폴더 생성 실패: {e}"))?;
+    }
+    let tmp_path = path.with_extension("json.tmp");
+    fs::write(&tmp_path, json).map_err(|e| format!("임시 검색 캐시 쓰기 실패: {e}"))?;
+
+    #[cfg(target_os = "windows")]
+    if path.exists() {
+        let _ = fs::remove_file(&path);
+    }
+
+    fs::rename(&tmp_path, &path).map_err(|e| format!("search-cache.json 교체 실패: {e}"))
 }
 
 // [ID 7.2] 14일 유예 Mark-and-Sweep GC용 경로 존재 여부 일괄 검사

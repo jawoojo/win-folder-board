@@ -284,6 +284,9 @@ pub fn toggle_main_window(app: &AppHandle) {
         if let Some(tracker) = app.try_state::<WindowBoundsState>() {
             tracker.flush_now();
         }
+        if let Some(search_idx) = app.try_state::<search::SearchIndexState>() {
+            search_idx.flush_cache_to_disk_async();
+        }
         let _ = window.hide();
         if suspend_enabled {
             platform::suspend_webview(&window);
@@ -315,6 +318,9 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             "quit" => {
                 if let Some(tracker) = app.try_state::<WindowBoundsState>() {
                     tracker.flush_now();
+                }
+                if let Some(search_idx) = app.try_state::<search::SearchIndexState>() {
+                    search_idx.flush_cache_to_disk();
                 }
                 app.exit(0);
             }
@@ -386,6 +392,9 @@ pub fn run() {
                 api.prevent_close();
                 if let Some(tracker) = window.app_handle().try_state::<WindowBoundsState>() {
                     tracker.flush_now();
+                }
+                if let Some(search_idx) = window.app_handle().try_state::<search::SearchIndexState>() {
+                    search_idx.flush_cache_to_disk_async();
                 }
                 let _ = window.hide();
                 let suspend_enabled = window

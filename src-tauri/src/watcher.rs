@@ -13,6 +13,8 @@ use crate::search::SearchIndexState;
 const MAX_WATCHED_SUBDIRS: usize = 80;
 // [ID 3.9] 연속 파일 이벤트 디바운스 간격 -> 오피스/브라우저 임시파일 생성·이름변경 연타를 1회 갱신으로 병합
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(180);
+// [ID 5.4] 대량 변경(압축 해제 등) 안전밸브 -> 임계치 초과 시 개별 패치 대신 백그라운드 무중단 스왑
+const MAX_INCREMENTAL_PATCH_PATHS: usize = 500;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,18 +28,19 @@ pub struct DirWatcherState {
     watcher: Mutex<Option<RecommendedWatcher>>,
     watched_paths: Mutex<HashSet<PathBuf>>,
     watched_roots: Arc<Mutex<Vec<String>>>,
-    debounce_tx: mpsc::Sender<()>,
+    debounce_tx: mpsc::Sender<Vec<PathBuf>>,
 }
 
 impl DirWatcherState {
     pub fn new(app: AppHandle) -> Self {
-        let (tx, rx) = mpsc::channel::<()>();
+        let (tx, rx) = mpsc::channel::<Vec<PathBuf>>();
         let watched_roots = Arc::new(Mutex::new(Vec::<String>::new()));
         let roots_for_thread = Arc::clone(&watched_roots);
 
-        // [ID 3.9] 비동기 디바운스 스레드 -> 이벤트 폭주를 180ms 단위로 묶어 프론트엔드에 1회만 통지
+        // [ID 3.9 / 5.4] 비동기 180ms 디바운스 배치 스레드 -> 중복 경로 제거 후 검색 수첩 부분 화이트칠 + UI 1회 통지
         std::thread::spawn(move || {
-            while rx.recv().is_ok() {
+            while let Ok(initial_paths) = rx.recv() {
+                let mut changed_paths: HashSet<PathBuf> = initial_paths.into_iter().collect();
                 let deadline = Instant::now() + DEBOUNCE_WINDOW;
                 loop {
                     let remaining = deadline.saturating_duration_since(Instant::now());
@@ -45,7 +48,9 @@ impl DirWatcherState {
                         break;
                     }
                     match rx.recv_timeout(remaining) {
-                        Ok(()) => continue,
+                        Ok(more_paths) => {
+                            changed_paths.extend(more_paths);
+                        }
                         Err(mpsc::RecvTimeoutError::Timeout) => break,
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     }
@@ -58,7 +63,14 @@ impl DirWatcherState {
 
                 if !roots.is_empty() {
                     if let Some(search_idx) = app.try_state::<SearchIndexState>() {
-                        search_idx.invalidate_roots(&roots);
+                        if changed_paths.is_empty()
+                            || changed_paths.len() > MAX_INCREMENTAL_PATCH_PATHS
+                        {
+                            search_idx.refresh_roots_background(&roots);
+                        } else {
+                            let batch: Vec<PathBuf> = changed_paths.into_iter().collect();
+                            search_idx.patch_changed_paths(&batch);
+                        }
                     }
                     let _ = app.emit("fs-changed", FsChangedPayload { watched_roots: roots });
                 }
@@ -132,7 +144,7 @@ impl DirWatcherState {
                             EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_) | EventKind::Any
                         );
                         if relevant {
-                            let _ = tx.send(());
+                            let _ = tx.send(event.paths);
                         }
                     }
                 },

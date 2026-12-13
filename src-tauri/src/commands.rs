@@ -143,13 +143,18 @@ pub fn get_basecamp_info() -> BasecampInfo {
     }
 }
 
-// [ID 3.3] 현재 탭의 Flow 보드 스냅샷 로딩 (루트 직속 파일 카드 + 1단계 폴더 카드)
+// [ID 3.3 / 5.4] 현재 탭의 Flow 보드 스냅샷 로딩 + 검색 수첩 백그라운드 선행 워밍업
 #[tauri::command]
-pub fn load_board_snapshot(root_path: String) -> Result<BoardSnapshot, String> {
+pub fn load_board_snapshot(
+    search_index: State<'_, SearchIndexState>,
+    root_path: String,
+) -> Result<BoardSnapshot, String> {
     let root = Path::new(&root_path);
     if !root.exists() {
         return Err(format!("경로를 찾을 수 없습니다: {root_path}"));
     }
+
+    search_index.warm_up_root(&root_path);
 
     let adapter = platform::current();
     let read_dir = std::fs::read_dir(root).map_err(|e| format!("폴더 읽기 실패: {e}"))?;
@@ -485,17 +490,20 @@ pub fn find_missing_paths(paths: Vec<String>) -> Vec<String> {
     storage::find_missing_paths(paths)
 }
 
-// [ID 5.4] 현재 탭 루트 하위 1~5ms 초고속 검색 (부분일치 + 한글 초성 검색)
+// [ID 5.4] 현재 탭 루트 하위 1~5ms 비동기 초고속 검색 -> 메인 UI 블로킹 없이 백그라운드 스레드 풀 실행
 #[tauri::command]
-pub fn search_in_board(
+pub async fn search_in_board(
     search_index: State<'_, SearchIndexState>,
     root_path: String,
     query: String,
 ) -> Result<Vec<SearchHit>, String> {
-    search_index.search(&root_path, &query)
+    let idx = search_index.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || idx.search(&root_path, &query))
+        .await
+        .map_err(|e| format!("검색 작업 오류: {e}"))?
 }
 
-// [ID 6.5] 새 파일 생성
+// [ID 6.5 / 5.4] 새 파일 생성 + 검색 수첩 0ms 즉시 부분 패치
 #[tauri::command]
 pub fn create_new_file(
     search_index: State<'_, SearchIndexState>,
@@ -503,11 +511,11 @@ pub fn create_new_file(
     name: String,
 ) -> Result<String, String> {
     let created = fs_ops::create_new_file(&parent_dir, &name)?;
-    search_index.invalidate_all();
+    search_index.patch_changed_paths(&[std::path::PathBuf::from(&created)]);
     Ok(created)
 }
 
-// [ID 6.5] 새 폴더 생성
+// [ID 6.5 / 5.4] 새 폴더 생성 + 검색 수첩 0ms 즉시 부분 패치
 #[tauri::command]
 pub fn create_new_folder(
     search_index: State<'_, SearchIndexState>,
@@ -515,11 +523,11 @@ pub fn create_new_folder(
     name: String,
 ) -> Result<String, String> {
     let created = fs_ops::create_new_folder(&parent_dir, &name)?;
-    search_index.invalidate_all();
+    search_index.patch_changed_paths(&[std::path::PathBuf::from(&created)]);
     Ok(created)
 }
 
-// [ID 6.5] 파일·폴더 이름 바꾸기
+// [ID 6.5 / 5.4] 파일·폴더 이름 바꾸기 + 검색 수첩 0ms 즉시 리매핑
 #[tauri::command]
 pub fn rename_entry(
     search_index: State<'_, SearchIndexState>,
@@ -527,11 +535,11 @@ pub fn rename_entry(
     new_name: String,
 ) -> Result<PathRemap, String> {
     let remap = fs_ops::rename_entry(&old_path, &new_name)?;
-    search_index.invalidate_all();
+    search_index.apply_remaps(std::slice::from_ref(&remap));
     Ok(remap)
 }
 
-// [ID 6.5] 파일·폴더 안전 일괄 이동
+// [ID 6.5 / 5.4] 파일·폴더 안전 일괄 이동 + 검색 수첩 0ms 즉시 리매핑
 #[tauri::command]
 pub fn move_entries(
     search_index: State<'_, SearchIndexState>,
@@ -539,11 +547,11 @@ pub fn move_entries(
     dest_dir: String,
 ) -> Result<Vec<PathRemap>, String> {
     let remaps = fs_ops::move_entries(&paths, &dest_dir)?;
-    search_index.invalidate_all();
+    search_index.apply_remaps(&remaps);
     Ok(remaps)
 }
 
-// [ID 6.5] 파일·폴더 안전 일괄 복사
+// [ID 6.5 / 5.4] 파일·폴더 안전 일괄 복사 + 검색 수첩 0ms 즉시 부분 패치
 #[tauri::command]
 pub fn copy_entries(
     search_index: State<'_, SearchIndexState>,
@@ -551,17 +559,18 @@ pub fn copy_entries(
     dest_dir: String,
 ) -> Result<Vec<String>, String> {
     let created = fs_ops::copy_entries(&paths, &dest_dir)?;
-    search_index.invalidate_all();
+    let created_paths: Vec<std::path::PathBuf> = created.iter().map(std::path::PathBuf::from).collect();
+    search_index.patch_changed_paths(&created_paths);
     Ok(created)
 }
 
-// [ID 6.5] OS 휴지통 안전 일괄 삭제
+// [ID 6.5 / 5.4] OS 휴지통 안전 일괄 삭제 + 검색 수첩 0ms 즉시 제거
 #[tauri::command]
 pub fn trash_entries(
     search_index: State<'_, SearchIndexState>,
     paths: Vec<String>,
 ) -> Result<usize, String> {
     let count = fs_ops::trash_entries(&paths)?;
-    search_index.invalidate_all();
+    search_index.remove_paths(&paths);
     Ok(count)
 }
