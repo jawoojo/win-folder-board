@@ -458,7 +458,7 @@ function renderSinglePane(
     cb.onEmptyAreaClick(tab.id, null);
   });
 
-  // [ID 4.1.3] Flow 휠 라우팅 -> 일반 휠은 카드 내부 세로 스크롤 전용, Shift+휠(및 가로 휠)은 보드 가로 스크롤로 완전 통일
+  // [ID 4.1.3] Flow 휠 라우팅 -> 카드 위 일반 휠은 카드 세로 전용, 카드 바깥 빈 여백 휠 & Shift+휠은 보드 가로 스크롤
   pane.addEventListener(
     "wheel",
     (e: WheelEvent) => {
@@ -476,7 +476,19 @@ function renderSinglePane(
       }
 
       const target = e.target as HTMLElement | null;
-      const windowedCard = target?.closest<HTMLElement>('.wfb-card[data-windowed="true"]');
+      const hitCard = target?.closest<HTMLElement>(".wfb-card");
+
+      // [ID 4.1.3] 카드 바깥 빈 여백에서의 일반 휠 -> 한 손 마우스로 보드 가로 스크롤 지원
+      if (!hitCard && e.deltaY !== 0) {
+        let horizDelta = e.deltaY;
+        if (e.deltaMode === 1) horizDelta *= ROW_HEIGHT_PX;
+        else if (e.deltaMode === 2) horizDelta *= pane.clientWidth || 320;
+        pane.scrollLeft += horizDelta;
+        e.preventDefault();
+        return;
+      }
+
+      const windowedCard = hitCard?.dataset.windowed === "true" ? hitCard : null;
       if (windowedCard && e.deltaY !== 0) {
         const cardPath = windowedCard.dataset.cardPath;
         if (cardPath && tab.snapshot) {
