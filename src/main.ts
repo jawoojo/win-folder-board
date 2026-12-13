@@ -353,6 +353,65 @@ function applyOneShotFolderSort(mode: FolderOneShotSort): void {
   renderAll();
 }
 
+function getFolderDisplayName(folderPath: string): string {
+  const cleaned = folderPath.replace(/[\\/]+$/, "");
+  const idx = Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\"));
+  if (idx >= 0 && idx < cleaned.length - 1) {
+    return cleaned.slice(idx + 1);
+  }
+  return cleaned || folderPath;
+}
+
+function isFavoriteFolder(folderPath: string): boolean {
+  const norm = normalizePathKey(folderPath);
+  return state.favorites.some((f) => normalizePathKey(f.path) === norm);
+}
+
+// [ID 4.2] 즐겨찾기 폴더 추가/제거 토글 (Windows 대소문자·슬래시 정규화로 중복 등록 차단)
+function toggleFavoriteFolder(folderPath: string, labelOverride?: string): void {
+  const norm = normalizePathKey(folderPath);
+  const existingIdx = state.favorites.findIndex((f) => normalizePathKey(f.path) === norm);
+  if (existingIdx !== -1) {
+    const removed = state.favorites[existingIdx];
+    state.favorites.splice(existingIdx, 1);
+    scheduleSave(state);
+    showToast(`즐겨찾기에서 제거: ${removed.label}`);
+    renderAll();
+    return;
+  }
+  const label = labelOverride?.trim() || getFolderDisplayName(folderPath);
+  state.favorites.push({
+    id: `fav-${Date.now()}`,
+    label,
+    path: folderPath,
+    kind: "favorite",
+  });
+  scheduleSave(state);
+  showToast(`즐겨찾기 추가: ${label}`);
+  renderAll();
+}
+
+// [ID 4.2] 즐겨찾기 '+' 경로 직접 입력·붙여넣기 모달 (따옴표 자동 제거 + 실제 경로 검증)
+function promptAddFavoriteByPath(): void {
+  openNamePromptModal({
+    title: "즐겨찾기에 폴더 추가",
+    placeholder: "폴더 경로를 입력하거나 붙여넣으세요 (예: C:\\Users\\...\\업무)",
+    confirmLabel: "추가",
+    onConfirm: async (raw) => {
+      try {
+        const resolved = await resolveNavigationPath(raw);
+        if (isFavoriteFolder(resolved.dirPath)) {
+          showToast("이미 즐겨찾기에 등록된 폴더입니다");
+          return;
+        }
+        toggleFavoriteFolder(resolved.dirPath);
+      } catch (err) {
+        showToast(String(err));
+      }
+    },
+  });
+}
+
 // [ID 6.5] 파일·폴더 안전 일괄 이동 + 경로 자동 추적 + 통합 Ctrl+Z 역이동 지원
 async function performMoveItems(paths: string[], destDir: string): Promise<void> {
   if (paths.length === 0 || !destDir) return;
@@ -999,10 +1058,17 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
       icon: "external-link",
       onSelect: () => void revealItem(entry.path),
     });
+    if (entry.isDir) {
+      const fav = isFavoriteFolder(entry.path);
+      items.push({
+        label: fav ? "즐겨찾기에서 제거" : "즐겨찾기에 추가",
+        icon: "star",
+        onSelect: () => toggleFavoriteFolder(entry.path, entry.name),
+      });
+    }
     items.push({ separator: true });
     items.push({
       label: "Windows 원본 메뉴 더보기 ▸",
-      shortcut: "Shift+우클릭",
       onSelect: () => void openWindowsShellContextMenu(actionPaths, false, false),
     });
   } else if (target.kind === "card-empty" || target.kind === "empty") {
@@ -1040,7 +1106,13 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
     }
 
     if (destDir) {
+      const fav = isFavoriteFolder(destDir);
       items.push({ separator: true });
+      items.push({
+        label: fav ? "즐겨찾기에서 제거" : "즐겨찾기에 추가",
+        icon: "star",
+        onSelect: () => toggleFavoriteFolder(destDir, target.card?.isRootFiles ? active?.title : target.card?.name),
+      });
       items.push({
         label: "탐색기에서 보기",
         icon: "external-link",
@@ -1049,7 +1121,6 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
       items.push({ separator: true });
       items.push({
         label: "Windows 원본 메뉴 더보기 ▸",
-        shortcut: "Shift+우클릭",
         onSelect: () => void openWindowsShellContextMenu([destDir], false, true),
       });
     }
@@ -1149,6 +1220,15 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
 
     if (destDir) {
       items.push({ separator: true });
+      if (isRealFolderCard && target.card) {
+        const card = target.card;
+        const fav = isFavoriteFolder(card.path);
+        items.push({
+          label: fav ? "즐겨찾기에서 제거" : "즐겨찾기에 추가",
+          icon: "star",
+          onSelect: () => toggleFavoriteFolder(card.path, card.name),
+        });
+      }
       items.push({
         label: "탐색기에서 보기",
         icon: "external-link",
@@ -1158,7 +1238,6 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
         const cardPath = target.card.path;
         items.push({
           label: "Windows 원본 메뉴 더보기 ▸",
-          shortcut: "Shift+우클릭",
           onSelect: () => void openWindowsShellContextMenu([cardPath], false),
         });
       }
@@ -1924,25 +2003,38 @@ function renderAll(): void {
         void navigateTab(active.id, path, label);
       }
     },
-    onAddCurrentToFavorites: () => {
+    onOpenAddFavoriteMenu: (anchorEl) => {
       const active = getActiveTab(state);
-      if (!active) return;
-      if (state.favorites.some((f) => f.path === active.rootPath)) {
-        showToast("이미 즐겨찾기에 등록되어 있습니다");
-        return;
-      }
-      state.favorites.push({
-        id: `fav-${Date.now()}`,
-        label: active.title,
-        path: active.rootPath,
-        kind: "favorite",
-      });
-      scheduleSave(state);
-      showToast(`즐겨찾기 추가: ${active.title}`);
-      renderAll();
+      const curAlreadyFav = active ? isFavoriteFolder(active.rootPath) : false;
+      togglePopoverMenu(anchorEl, [
+        {
+          id: "add-current",
+          label: active
+            ? curAlreadyFav
+              ? `현재 폴더 이미 등록됨 (${active.title})`
+              : `현재 폴더 추가 (${active.title})`
+            : "현재 폴더 추가",
+          icon: "star",
+          onSelect: () => {
+            if (!active) return;
+            if (curAlreadyFav) {
+              showToast("이미 즐겨찾기에 등록되어 있습니다");
+              return;
+            }
+            toggleFavoriteFolder(active.rootPath, active.title);
+          },
+        },
+        {
+          id: "add-by-path",
+          label: "폴더 경로 직접 추가...",
+          icon: "folder-plus",
+          onSelect: () => promptAddFavoriteByPath(),
+        },
+      ]);
     },
     onRemoveFavorite: (path) => {
-      state.favorites = state.favorites.filter((f) => f.path !== path);
+      const norm = normalizePathKey(path);
+      state.favorites = state.favorites.filter((f) => normalizePathKey(f.path) !== norm);
       scheduleSave(state);
       renderAll();
     },

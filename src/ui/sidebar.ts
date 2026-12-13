@@ -6,7 +6,7 @@ import { createIcon } from "./icons";
 
 export interface SidebarCallbacks {
   onNavigate: (path: string, label: string, openInNewTab: boolean) => void;
-  onAddCurrentToFavorites: () => void;
+  onOpenAddFavoriteMenu: (anchorEl: HTMLElement) => void;
   onRemoveFavorite: (path: string) => void;
   onOpenRecycleBin: () => void;
 }
@@ -35,9 +35,12 @@ export function renderSidebar(container: HTMLElement, state: AppState, cb: Sideb
   const addFavBtn = document.createElement("button");
   addFavBtn.type = "button";
   addFavBtn.className = "wfb-sidebar-add-btn";
-  addFavBtn.title = "현재 열려 있는 폴더를 즐겨찾기에 추가";
+  addFavBtn.title = "즐겨찾기 폴더 추가 (현재 폴더 또는 경로 직접 입력)";
   addFavBtn.appendChild(createIcon("plus", 13));
-  addFavBtn.addEventListener("click", cb.onAddCurrentToFavorites);
+  addFavBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    cb.onOpenAddFavoriteMenu(addFavBtn);
+  });
   favHeading.appendChild(addFavBtn);
   favSection.appendChild(favHeading);
 
