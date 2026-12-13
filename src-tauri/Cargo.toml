@@ -51,8 +51,8 @@ png = "0.17"
 base64 = "0.22"
 
 [profile.release]
-codegen-units = 1
-lto = true
+# [ID 1.6] thin LTO + 병렬 코드젠 -> 실행 성능·용량(~5.5MB) 유지하면서 릴리즈 재빌드 시간 대폭 단축
+lto = "thin"
 opt-level = 3
 panic = "abort"
 strip = true
