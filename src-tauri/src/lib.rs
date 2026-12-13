@@ -265,6 +265,27 @@ fn apply_initial_window_bounds(window: &WebviewWindow, tracker: &WindowBoundsSta
     }));
 }
 
+// [ID 1.2] 메인 창 깨우기 공용 헬퍼 (글로벌 단축키 · 트레이 · 중복 실행 차단 복귀 공용)
+pub fn show_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+
+    let suspend_enabled = app
+        .try_state::<TraySuspendState>()
+        .map(|s| s.is_enabled())
+        .unwrap_or(false);
+
+    if suspend_enabled {
+        platform::resume_webview(&window);
+    }
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    // [ID 5.4] 단축키·트레이·아이콘 재실행으로 보드를 불러올 때 검색창 자동 포커스 이벤트 전송
+    let _ = window.emit("board-summoned", ());
+}
+
 // [ID 1.2] 메인 창 Show/Hide 토글 (트레이 클릭 & 글로벌 단축키 공용)
 // -> 창을 닫지 않고 숨김 유지하여 0.05초 체감 호출 달성 + 절전 옵션 활성 시에만 TrySuspend/Resume 호출
 pub fn toggle_main_window(app: &AppHandle) {
@@ -292,14 +313,7 @@ pub fn toggle_main_window(app: &AppHandle) {
             platform::suspend_webview(&window);
         }
     } else {
-        if suspend_enabled {
-            platform::resume_webview(&window);
-        }
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-        // [ID 5.4] 글로벌 단축키·트레이 호출 시에만 검색창 자동 포커스 이벤트 전송 (일반 Alt+Tab과 구분)
-        let _ = window.emit("board-summoned", ());
+        show_main_window(app);
     }
 }
 
@@ -364,6 +378,10 @@ fn setup_default_hotkey(app: &tauri::App) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // [ID 1.6] 중복 실행 방지(최우선 등록) -> 이미 트레이에 상주 중이면 새 프로세스 대신 기존 창을 즉시 호출
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {

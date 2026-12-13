@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
 tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # [ID 3.1] OS 표준 경로(바탕화면·문서·다운로드) 조회용 경량 크레이트
@@ -44,8 +45,8 @@ windows = { version = "0.58", features = [
     "Win32_System_SystemServices",
 ] }
 windows-core = "0.58"
-webview2-com = "0.38"
-windows-core-webview2 = { package = "windows-core", version = "0.61" }
+webview2-com = "0.39"
+windows-core-webview2 = { package = "windows-core", version = "0.62" }
 png = "0.17"
 base64 = "0.22"
 
