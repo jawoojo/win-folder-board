@@ -12,6 +12,8 @@ import {
   MIN_COLUMN_WIDTH,
   MIN_FLOW_COLS,
   ROOT_FILES_ORDER_KEY,
+  ROOT_FILES_STATE_PREFIX,
+  stripCardStateKeyPrefix,
 } from "./store";
 
 const SAVE_DEBOUNCE_MS = 250;
@@ -262,9 +264,15 @@ export function remapMetadataPaths(state: AppState, remaps: PathRemap[]): void {
   }
   state.boldItems = nextBold;
 
+  const rewriteStateKey = (k: string): string => {
+    const { isRootKey, rawPath } = stripCardStateKeyPrefix(k);
+    const nextPath = rewritePath(rawPath);
+    return isRootKey ? `${ROOT_FILES_STATE_PREFIX}${nextPath}` : nextPath;
+  };
+
   const nextCardSizes = new Map<string, CardSizeConfig>();
   for (const [k, v] of state.cardSizes.entries()) {
-    nextCardSizes.set(rewritePath(k), v);
+    nextCardSizes.set(rewriteStateKey(k), v);
   }
   state.cardSizes = nextCardSizes;
 
@@ -276,7 +284,7 @@ export function remapMetadataPaths(state: AppState, remaps: PathRemap[]): void {
 
   const nextCollapsed = new Set<string>();
   for (const k of state.collapsedCards) {
-    nextCollapsed.add(rewritePath(k));
+    nextCollapsed.add(rewriteStateKey(k));
   }
   state.collapsedCards = nextCollapsed;
 
@@ -326,9 +334,9 @@ export async function runOrphanGcIfDue(state: AppState): Promise<number> {
   }
 
   const tracked = new Set<string>();
-  for (const p of state.cardSizes.keys()) tracked.add(p);
+  for (const k of state.cardSizes.keys()) tracked.add(stripCardStateKeyPrefix(k).rawPath);
   for (const p of state.folderSortModes.keys()) tracked.add(p);
-  for (const p of state.collapsedCards) tracked.add(p);
+  for (const k of state.collapsedCards) tracked.add(stripCardStateKeyPrefix(k).rawPath);
   for (const p of state.persistedExpandedSubfolders) tracked.add(p);
   for (const p of state.highlights.keys()) tracked.add(p);
   for (const p of state.boldItems) tracked.add(p);
@@ -370,8 +378,10 @@ export async function runOrphanGcIfDue(state: AppState): Promise<number> {
   // Sweep: 14일 이상 연속 부재한 고아 경로만 정리
   for (const p of expired) {
     state.cardSizes.delete(p);
+    state.cardSizes.delete(`${ROOT_FILES_STATE_PREFIX}${p}`);
     state.folderSortModes.delete(p);
     state.collapsedCards.delete(p);
+    state.collapsedCards.delete(`${ROOT_FILES_STATE_PREFIX}${p}`);
     state.persistedExpandedSubfolders.delete(p);
     state.expandedSubfolders.delete(p);
     state.highlights.delete(p);

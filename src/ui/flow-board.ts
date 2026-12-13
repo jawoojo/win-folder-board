@@ -12,6 +12,7 @@ import {
   getActiveTab,
   getCardOrderKey,
   getCardSizeConfig,
+  getCardStateKey,
   getOrderedCards,
   getSecondaryTab,
   isItemPinned,
@@ -85,7 +86,7 @@ function showFlowVertIndicator(
   if (!indicator) return;
 
   const flatRows = flattenCardRows(state, card);
-  const limit = computeCardRowLimit(getCardSizeConfig(state, card.path), paneHeight);
+  const limit = computeCardRowLimit(getCardSizeConfig(state, card), paneHeight);
   if (!Number.isFinite(limit) || flatRows.length <= limit) {
     const st = getPaneVScrollState(pane);
     if (st.activeCardPath === card.path) hideFlowVertIndicator(pane);
@@ -641,7 +642,7 @@ function renderSinglePane(
 
             const winKey = cardWindowKey(tab.id, card.path);
             const flatRows = flattenCardRows(state, card);
-            const limit = computeCardRowLimit(getCardSizeConfig(state, card.path), activeContainerHeight);
+            const limit = computeCardRowLimit(getCardSizeConfig(state, card), activeContainerHeight);
             const maxOffset = Math.max(0, flatRows.length - limit);
             const curOffset = Math.max(0, Math.min(maxOffset, state.cardWindowOffsets.get(winKey) ?? 0));
 
@@ -900,7 +901,7 @@ export function scrollCardWindowInPlace(
   cb: FlowBoardCallbacks,
 ): boolean {
   const flatRows = flattenCardRows(state, card);
-  const sizeCfg = getCardSizeConfig(state, card.path);
+  const sizeCfg = getCardSizeConfig(state, card);
   const limit = computeCardRowLimit(sizeCfg, paneHeight);
   if (flatRows.length <= limit || !Number.isFinite(limit)) return false;
 
@@ -990,12 +991,14 @@ function renderCard(
 ): HTMLElement {
   const isFocused = tab.focusedCardPath === card.path;
   const isHeaderFocused = isFocused && tab.focusedItemPath === null;
-  const isCollapsed = state.collapsedCards.has(card.path);
-  const sizeCfg = getCardSizeConfig(state, card.path);
+  // [ID 6.1.1] 직속 파일 카드는 전용 상태 키(__ROOT_FILES__::path) 사용 + 0번 위치(헤더 없음)는 절대 접힘 불가
+  const cardStateKey = getCardStateKey(card);
+  const isRootMoved = card.isRootFiles && cardIndex > 0;
+  const isCollapsed = card.isRootFiles && !isRootMoved ? false : state.collapsedCards.has(cardStateKey);
+  const sizeCfg = getCardSizeConfig(state, cardStateKey);
   const cardHl = state.highlights.get(card.path);
   const cardBold = state.boldItems.has(card.path);
   const orderKey = getCardOrderKey(card);
-  const isRootMoved = card.isRootFiles && cardIndex > 0;
   const isCarryTarget = Boolean(
     state.carry &&
       state.carry.targetCardPath === card.path &&
@@ -1095,7 +1098,7 @@ function renderCard(
     header.dataset.cardPath = card.path;
     header.addEventListener("click", () => {
       cb.onFocusCardItem(tab.id, card.path, null);
-      cb.onToggleCardCollapse(card.path);
+      cb.onToggleCardCollapse(cardStateKey);
     });
 
     header.appendChild(createIcon("grip-horizontal", 12, "wfb-root-header-grip"));
@@ -1127,7 +1130,7 @@ function renderCard(
     header.addEventListener("click", () => {
       if (isRenamingCard) return;
       cb.onFocusCardItem(tab.id, card.path, null);
-      cb.onToggleCardCollapse(card.path);
+      cb.onToggleCardCollapse(cardStateKey);
     });
 
     header.appendChild(createIcon(isCollapsed ? "chevron-right" : "chevron-down", 13, "wfb-chevron"));
@@ -1285,6 +1288,7 @@ function renderCardFooter(
   const group = document.createElement("div");
   group.className = "wfb-preset-group";
 
+  const cardStateKey = getCardStateKey(card);
   for (const preset of presets) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -1294,7 +1298,7 @@ function renderCardFooter(
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const locked = preset.id === "inf" ? false : Boolean(sizeCfg.locked);
-      cb.onUpdateCardSize(card.path, { preset: preset.id, locked });
+      cb.onUpdateCardSize(cardStateKey, { preset: preset.id, locked });
     });
     group.appendChild(btn);
   }
@@ -1311,7 +1315,7 @@ function renderCardFooter(
     e.stopPropagation();
     const nextLocked = !sizeCfg.locked;
     const nextPreset: CardSizePreset = nextLocked && sizeCfg.preset === "inf" ? "l" : sizeCfg.preset;
-    cb.onUpdateCardSize(card.path, {
+    cb.onUpdateCardSize(cardStateKey, {
       preset: nextPreset,
       colRatio: sizeCfg.colRatio,
       rows: sizeCfg.rows,
@@ -1418,7 +1422,7 @@ function renderCardFooter(
       document.body.classList.remove("is-row-resizing");
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
-      cb.onUpdateCardSize(card.path, {
+      cb.onUpdateCardSize(cardStateKey, {
         preset: "custom",
         colRatio: currentRatio,
         rows: currentRows,

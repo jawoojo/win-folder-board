@@ -36,6 +36,7 @@ import {
 import type { CarryDirection } from "./state/store";
 import {
   ROOT_FILES_ORDER_KEY,
+  ROOT_FILES_STATE_PREFIX,
   cardWindowKey,
   createInitialState,
   createTab,
@@ -44,6 +45,7 @@ import {
   getActiveTab,
   getCardOrderKey,
   getCardSizeConfig,
+  getCardStateKey,
   getOrderedCards,
   getSecondaryTab,
   isItemPinned,
@@ -178,6 +180,7 @@ async function jumpToSearchHit(hit: SearchHit): Promise<void> {
   if (!active) return;
 
   state.collapsedCards.delete(hit.topCardPath);
+  state.collapsedCards.delete(`${ROOT_FILES_STATE_PREFIX}${hit.topCardPath}`);
 
   // 대상 항목이 카드 내 중첩 하위폴더 안에 있으면 중간 폴더들을 순서대로 자동 펼침
   const sep = hit.entry.path.includes("\\") ? "\\" : "/";
@@ -731,7 +734,7 @@ function stepCarryMode(direction: CarryDirection): void {
         pos: -1,
       });
     }
-    if (!state.collapsedCards.has(card.path)) {
+    if (!state.collapsedCards.has(getCardStateKey(card))) {
       const flatRows = flattenCardRows(state, card);
       flatRows.forEach((row, idx) => {
         if (row.entry.isDir && !isInvalidCarryDest(row.entry.path, paths)) {
@@ -826,11 +829,14 @@ async function bulkFoldSubfolders(expand: boolean): Promise<void> {
 
   if (!focusedCard || focusedCard.isRootFiles) {
     if (expand) {
-      state.collapsedCards.clear();
+      // [ID 6.8] 현재 탭의 카드들만 펼침 -> 다른 탭에 접어둔 폴더 상태 보존
+      for (const c of active.snapshot.cards) {
+        state.collapsedCards.delete(getCardStateKey(c));
+      }
       showToast("모든 폴더 카드 펼침");
     } else {
       for (const c of active.snapshot.cards) {
-        if (!c.isRootFiles) state.collapsedCards.add(c.path);
+        if (!c.isRootFiles) state.collapsedCards.add(getCardStateKey(c));
       }
       showToast("모든 폴더 카드 접음");
     }
@@ -1434,23 +1440,24 @@ function applyBulkCardSize(action: string): void {
 
   pushUndoSnapshot(state, "카드 크기 일괄 적용");
   for (const card of active.snapshot.cards) {
+    const key = getCardStateKey(card);
     if (action === "reset") {
-      state.cardSizes.delete(card.path);
+      state.cardSizes.delete(key);
     } else if (action === "lock-all") {
-      const cur = getCardSizeConfig(state, card.path);
-      state.cardSizes.set(card.path, {
+      const cur = getCardSizeConfig(state, key);
+      state.cardSizes.set(key, {
         preset: cur.preset === "inf" ? "l" : cur.preset,
         colRatio: cur.colRatio,
         rows: cur.rows,
         locked: true,
       });
     } else if (action === "unlock-all") {
-      const cur = getCardSizeConfig(state, card.path);
-      state.cardSizes.set(card.path, { ...cur, locked: false });
+      const cur = getCardSizeConfig(state, key);
+      state.cardSizes.set(key, { ...cur, locked: false });
     } else {
       const preset = action as CardSizePreset;
-      const cur = getCardSizeConfig(state, card.path);
-      state.cardSizes.set(card.path, {
+      const cur = getCardSizeConfig(state, key);
+      state.cardSizes.set(key, {
         preset,
         locked: preset === "inf" ? false : Boolean(cur.locked),
       });
@@ -2114,23 +2121,36 @@ async function hydrateExpandedSubfoldersForSnapshot(snapshot: BoardSnapshot): Pr
   return hydrateExpandedSubfoldersForCards(folderCardPaths);
 }
 
-function toggleCardCollapse(cardPath: string): void {
-  const wasCollapsed = state.collapsedCards.has(cardPath);
+function toggleCardCollapse(cardStateKey: string): void {
+  const wasCollapsed = state.collapsedCards.has(cardStateKey);
   if (wasCollapsed) {
-    state.collapsedCards.delete(cardPath);
+    state.collapsedCards.delete(cardStateKey);
   } else {
-    state.collapsedCards.add(cardPath);
+    state.collapsedCards.add(cardStateKey);
   }
   scheduleSave(state);
   renderAll();
-  if (wasCollapsed) {
-    void hydrateExpandedSubfoldersForCards([cardPath]).then((loaded) => {
+  if (wasCollapsed && !cardStateKey.startsWith(ROOT_FILES_STATE_PREFIX)) {
+    void hydrateExpandedSubfoldersForCards([cardStateKey]).then((loaded) => {
       if (loaded) {
         renderAll();
         syncDirectoryWatcher();
       }
     });
   }
+}
+
+function resolveActiveCardStateKey(cardPath: string): { key: string; isUnmovedRoot: boolean } {
+  const active = getActiveTab(state);
+  if (!active?.snapshot) return { key: cardPath, isUnmovedRoot: false };
+  const ordered = getOrderedCards(state, active.rootPath, active.snapshot.cards);
+  const idx = ordered.findIndex((c) => c.path === cardPath);
+  if (idx < 0) return { key: cardPath, isUnmovedRoot: false };
+  const card = ordered[idx];
+  return {
+    key: getCardStateKey(card),
+    isUnmovedRoot: card.isRootFiles && idx === 0,
+  };
 }
 
 // [ID 3.11] 탭별 독립 뒤로/앞으로 이동 (경로 삭제 시 현재 화면 유지 + 토스트 안내)
@@ -2363,13 +2383,18 @@ async function bootstrap(): Promise<void> {
     onOpenFilePath: (path) => void openItem(path),
     onEnterFolder: (tabId, folderPath, folderName, forceNewTab) =>
       enterFolder(tabId, folderPath, folderName, forceNewTab),
-    onToggleCardCollapse: (cardPath) => toggleCardCollapse(cardPath),
+    onToggleCardCollapse: (cardPath) => {
+      const { key, isUnmovedRoot } = resolveActiveCardStateKey(cardPath);
+      if (isUnmovedRoot) return;
+      toggleCardCollapse(key);
+    },
     onToggleSubfolder: (folderPath) => void toggleSubfolder(folderPath),
     onToggleCardHeightLock: (cardPath) => {
+      const { key } = resolveActiveCardStateKey(cardPath);
       pushUndoSnapshot(state, "카드 높이 고정 토글");
-      const cur = getCardSizeConfig(state, cardPath);
+      const cur = getCardSizeConfig(state, key);
       const nextLocked = !cur.locked;
-      state.cardSizes.set(cardPath, {
+      state.cardSizes.set(key, {
         preset: nextLocked && cur.preset === "inf" ? "l" : cur.preset,
         colRatio: cur.colRatio,
         rows: cur.rows,

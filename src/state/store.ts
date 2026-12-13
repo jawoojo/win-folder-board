@@ -20,11 +20,24 @@ export const MIN_FLOW_COLS = 1;
 export const FLOW_SPLIT_MIN_COL_WIDTH = 160;
 export const DEFAULT_GLOBAL_HOTKEY = "Alt+Space";
 export const ROW_HEIGHT_PX = 25;
-// [ID 6.1.1] 직속 파일 카드 자유 순서 배치용 가상 키 (실제 폴더 경로와 충돌 방지 + GC 보호 대상)
+// [ID 6.1.1] 직속 파일 카드 자유 순서 배치용 가상 키 & 카드 상태 분리 접두사
+// -> 부모 탭의 일반 폴더 카드(path)와 자식 탭의 직속 파일 카드(isRootFiles, 동일 path) 간 접힘·크기 키 충돌 방지
 export const ROOT_FILES_ORDER_KEY = "__ROOT_FILES__";
+export const ROOT_FILES_STATE_PREFIX = "__ROOT_FILES__::";
 
 export function getCardOrderKey(card: FolderCard): string {
   return card.isRootFiles ? ROOT_FILES_ORDER_KEY : card.path;
+}
+
+export function getCardStateKey(card: Pick<FolderCard, "path" | "isRootFiles">): string {
+  return card.isRootFiles ? `${ROOT_FILES_STATE_PREFIX}${card.path}` : card.path;
+}
+
+export function stripCardStateKeyPrefix(key: string): { isRootKey: boolean; rawPath: string } {
+  if (key.startsWith(ROOT_FILES_STATE_PREFIX)) {
+    return { isRootKey: true, rawPath: key.slice(ROOT_FILES_STATE_PREFIX.length) };
+  }
+  return { isRootKey: false, rawPath: key };
 }
 
 // [ID 6.2] 7색 파스텔 형광펜 팔레트 정의 (단축키 1~7 매핑)
@@ -220,8 +233,12 @@ export function getSecondaryTab(state: AppState): TabState | null {
   return state.tabs.find((t) => t.id !== state.activeTabId) ?? null;
 }
 
-export function getCardSizeConfig(state: AppState, cardPath: string): CardSizeConfig {
-  return state.cardSizes.get(cardPath) ?? { preset: "m", locked: false };
+export function getCardSizeConfig(
+  state: AppState,
+  cardOrKey: string | Pick<FolderCard, "path" | "isRootFiles">,
+): CardSizeConfig {
+  const key = typeof cardOrKey === "string" ? cardOrKey : getCardStateKey(cardOrKey);
+  return state.cardSizes.get(key) ?? { preset: "m", locked: false };
 }
 
 // [ID 6.1 / 6.1.1] 루트별 저장된 자유 순서를 전체 카드(직속 카드 포함)에 적용
