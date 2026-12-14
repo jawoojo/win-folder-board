@@ -2018,7 +2018,7 @@ function renderToolbar(): void {
   right.appendChild(searchBox);
 
   // [ID 4.10] 2D Flow 보드 <-> 1열 자세히 보기 1클릭 세그먼트 스위치 (현재 탭·폴더별 기억, 단축키 V)
-  const activeViewMode = resolveFolderViewMode(state, active?.rootPath);
+  const activeViewMode = resolveFolderViewMode(state, active?.snapshot?.rootPath ?? active?.rootPath);
   const isDetailView = activeViewMode === "detail";
 
   const viewToggle = document.createElement("div");
@@ -2567,6 +2567,9 @@ async function goHistoryStep(tabId: string, delta: -1 | 1): Promise<void> {
   await navigateTab(tab.id, targetPath, undefined, { recordHistory: false });
 }
 
+// [ID 4.10] 탭별 폴더 이동 시퀀스 -> 연타 이동 시 늦게 도착한 이전 스냅샷의 화면 덮어쓰기 차단
+const tabNavSeq = new Map<string, number>();
+
 async function navigateTab(
   tabId: string,
   rootPath: string,
@@ -2579,35 +2582,57 @@ async function navigateTab(
   const tab = state.tabs.find((t) => t.id === tabId);
   if (!tab) return;
 
-  if (options?.recordHistory !== false) {
-    const curHistPath = tab.historyIndex >= 0 ? tab.history[tab.historyIndex] : null;
-    if (!curHistPath || normalizePathKey(curHistPath) !== normalizePathKey(rootPath)) {
-      tab.history = tab.history.slice(0, tab.historyIndex + 1);
-      tab.history.push(rootPath);
-      if (tab.history.length > 100) {
-        tab.history.shift();
-      }
-      tab.historyIndex = tab.history.length - 1;
-    }
-  }
+  const mySeq = (tabNavSeq.get(tabId) ?? 0) + 1;
+  tabNavSeq.set(tabId, mySeq);
 
-  tab.rootPath = rootPath;
-  if (titleOverride) tab.title = titleOverride;
-  tab.loading = true;
-  tab.error = null;
-  tab.focusedCardPath = null;
-  tab.focusedItemPath = null;
-  state.selectedPaths.clear();
-  state.selectionAnchorPath = null;
-  renderAll();
+  // [ID 4.10] 이미 스냅샷이 있는 탭은 중간 renderAll()을 건너뛰어 '이전 폴더 + 새 뷰 모드' 유령 프레임(2단계 깜빡임) 원천 제거
+  const isInitialEmptyTab = !tab.snapshot;
+  if (isInitialEmptyTab) {
+    tab.rootPath = rootPath;
+    if (titleOverride) tab.title = titleOverride;
+    tab.loading = true;
+    tab.error = null;
+    renderAll();
+  } else {
+    tab.loading = true;
+  }
 
   try {
     const snapshot = await loadBoardSnapshot(rootPath);
+    if (tabNavSeq.get(tabId) !== mySeq) return;
+
+    // 자세히 보기 모드에서는 하위 폴더 트리를 쓰지 않으므로 보드 모드일 때만 복원해 진입 지연 최소화
+    if (resolveFolderViewMode(state, rootPath) === "board") {
+      await hydrateExpandedSubfoldersForSnapshot(snapshot);
+      if (tabNavSeq.get(tabId) !== mySeq) return;
+    }
+
+    if (options?.recordHistory !== false) {
+      const curHistPath = tab.historyIndex >= 0 ? tab.history[tab.historyIndex] : null;
+      if (!curHistPath || normalizePathKey(curHistPath) !== normalizePathKey(rootPath)) {
+        tab.history = tab.history.slice(0, tab.historyIndex + 1);
+        tab.history.push(rootPath);
+        if (tab.history.length > 100) {
+          tab.history.shift();
+        }
+        tab.historyIndex = tab.history.length - 1;
+      }
+    }
+
+    // 경로·스냅샷·포커스를 원자적으로 일괄 교체한 뒤 단 1회만 렌더링
+    tab.rootPath = rootPath;
     tab.snapshot = snapshot;
     tab.title = titleOverride ?? snapshot.rootName;
     tab.loading = false;
-    await hydrateExpandedSubfoldersForSnapshot(snapshot);
+    tab.error = null;
+    tab.focusedCardPath = null;
+    tab.focusedItemPath = null;
+    state.selectedPaths.clear();
+    state.selectionAnchorPath = null;
   } catch (err) {
+    if (tabNavSeq.get(tabId) !== mySeq) return;
+    tab.rootPath = rootPath;
+    if (titleOverride) tab.title = titleOverride;
     tab.loading = false;
     tab.error = String(err);
   }

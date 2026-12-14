@@ -544,7 +544,8 @@ export function renderBoardPanes(container: HTMLElement, state: AppState, cb: Fl
 
   const primary = getActiveTab(state);
   if (primary) {
-    if (resolveFolderViewMode(state, primary.rootPath) === "detail") {
+    // [ID 4.10] 실제 그려질 snapshot 경로 기준으로 뷰 모드 판정 -> 이동 중 이전 폴더와 새 모드가 섞이는 현상 이중 차단
+    if (resolveFolderViewMode(state, primary.snapshot?.rootPath ?? primary.rootPath) === "detail") {
       const detailPane = renderDetailPane(primary, state, cb);
       container.appendChild(detailPane);
       const prev = prevPaneState.get(primary.id);
