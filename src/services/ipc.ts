@@ -254,3 +254,15 @@ export async function trashEntries(paths: string[]): Promise<number> {
   if (!isTauriRuntime() || paths.length === 0) return 0;
   return invoke<number>("trash_entries", { paths });
 }
+
+// [ID 4.9] 현재 폴더에 folder_memo.txt 생성 (이미 있으면 기존 파일 유지)
+export async function createFolderMemo(rootPath: string): Promise<string> {
+  if (!isTauriRuntime()) return `${rootPath}/folder_memo.txt`;
+  return invoke<string>("create_folder_memo", { rootPath });
+}
+
+// [ID 4.9] folder_memo.txt 저장 (UTF-8 + CRLF + NTFS ADS 보존)
+export async function writeFolderMemo(rootPath: string, content: string): Promise<string> {
+  if (!isTauriRuntime()) return `${rootPath}/folder_memo.txt`;
+  return invoke<string>("write_folder_memo", { rootPath, content });
+}

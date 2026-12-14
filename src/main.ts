@@ -3,6 +3,7 @@ import "./styles/main.css";
 import {
   clearClipboardFiles,
   copyEntries,
+  createFolderMemo,
   createNewFile,
   createNewFolder,
   getBasecampInfo,
@@ -25,6 +26,7 @@ import {
   startExternalDrag,
   trashEntries,
   watchDirectories,
+  writeFolderMemo,
 } from "./services/ipc";
 import {
   hydratePersistedState,
@@ -47,6 +49,7 @@ import {
   getCardOrderKey,
   getCardSizeConfig,
   getCardStateKey,
+  getCardStyleKey,
   getOrderedCards,
   getSecondaryTab,
   isItemPinned,
@@ -149,7 +152,185 @@ function resolveFocusedTargetDir(): string | null {
     const parent = getParentDir(active.focusedItemPath);
     if (parent) return parent;
   }
+  const focusedCard = active.snapshot?.cards.find((c) => c.path === active.focusedCardPath);
+  if (focusedCard?.isMemo) return active.rootPath;
   return active.focusedCardPath ?? active.rootPath;
+}
+
+// [ID 4.9] 폴더 메모 자동 저장 타이머 · 편집 중 보류된 watcher 새로고침 큐
+let memoSaveTimer: number | null = null;
+const pendingRefreshTabIds = new Set<string>();
+
+function updateMemoStatusBadgeDom(
+  tabId: string,
+  cardPath: string,
+  label: string,
+  isEditing: boolean,
+): void {
+  const badge = boardPanesEl.querySelector<HTMLElement>(
+    `.wfb-pane[data-tab-id="${CSS.escape(tabId)}"] .wfb-card[data-card-path="${CSS.escape(cardPath)}"] .wfb-memo-status`,
+  );
+  if (!badge) return;
+  badge.textContent = label;
+  badge.classList.toggle("is-editing", isEditing);
+}
+
+function syncMemoCardSnapshot(tabId: string, filePath: string, content: string): void {
+  const tab = state.tabs.find((t) => t.id === tabId);
+  const card = tab?.snapshot?.cards.find((c) => c.isMemo && c.path === filePath);
+  if (!card) return;
+  card.memoContent = content;
+  card.totalCount = content.length === 0 ? 0 : content.split("\n").length;
+}
+
+// [ID 4.9] 폴더 메모 즉시 디스크 저장 (변경 없으면 스킵, exitAfter=true 시 보기 모드 복귀 + 보류 새로고침 실행)
+async function flushMemoSave(exitAfter = false): Promise<void> {
+  if (memoSaveTimer !== null) {
+    window.clearTimeout(memoSaveTimer);
+    memoSaveTimer = null;
+  }
+  const editor = state.memoEditor;
+  if (!editor) return;
+
+  const { tabId, rootPath, filePath, draft, savedContent } = editor;
+  if (editor.dirty || draft !== savedContent) {
+    editor.status = "saving";
+    updateMemoStatusBadgeDom(tabId, filePath, "저장 중", true);
+    try {
+      await writeFolderMemo(rootPath, draft);
+      syncMemoCardSnapshot(tabId, filePath, draft);
+      if (state.memoEditor && state.memoEditor.filePath === filePath && state.memoEditor.tabId === tabId) {
+        state.memoEditor.savedContent = draft;
+        state.memoEditor.dirty = state.memoEditor.draft !== draft;
+        state.memoEditor.status = state.memoEditor.dirty ? "editing" : "saved";
+        if (!exitAfter) {
+          updateMemoStatusBadgeDom(
+            tabId,
+            filePath,
+            state.memoEditor.dirty ? "편집 중" : "저장됨",
+            true,
+          );
+        }
+      }
+    } catch (err) {
+      if (state.memoEditor && state.memoEditor.filePath === filePath) {
+        state.memoEditor.status = "error";
+        updateMemoStatusBadgeDom(tabId, filePath, "저장 실패", true);
+      }
+      showToast(`폴더 메모 저장 실패: ${String(err)}`);
+    }
+  } else {
+    syncMemoCardSnapshot(tabId, filePath, draft);
+  }
+
+  if (exitAfter && state.memoEditor && state.memoEditor.filePath === filePath && state.memoEditor.tabId === tabId) {
+    state.memoEditor = null;
+    renderAll();
+    if (pendingRefreshTabIds.size > 0) {
+      const queued = Array.from(pendingRefreshTabIds);
+      pendingRefreshTabIds.clear();
+      for (const tid of queued) {
+        void refreshTabQuietly(tid);
+      }
+    }
+  }
+}
+
+// [ID 4.9] 폴더 메모 편집 시작 (접혀 있으면 자동 펼침 + 기존 편집 중 메모는 안전 저장)
+function startEditMemoCard(tabId: string, cardPath: string): void {
+  const tab = state.tabs.find((t) => t.id === tabId);
+  const card = tab?.snapshot?.cards.find((c) => c.isMemo && c.path === cardPath);
+  if (!tab || !card) return;
+  if (card.memoReadOnlyReason) {
+    showToast("이 메모는 읽기 전용입니다. 메모장으로 열어 편집해 주세요.");
+    return;
+  }
+  if (state.memoEditor && (state.memoEditor.tabId !== tabId || state.memoEditor.filePath !== cardPath)) {
+    void flushMemoSave(true);
+  }
+  if (state.memoEditor && state.memoEditor.tabId === tabId && state.memoEditor.filePath === cardPath) {
+    return;
+  }
+
+  const cardStateKey = getCardStateKey(card);
+  if (state.collapsedCards.has(cardStateKey)) {
+    state.collapsedCards.delete(cardStateKey);
+    scheduleSave(state);
+  }
+
+  tab.focusedCardPath = card.path;
+  tab.focusedItemPath = null;
+  const initial = card.memoContent ?? "";
+  state.memoEditor = {
+    tabId,
+    rootPath: tab.rootPath,
+    filePath: card.path,
+    draft: initial,
+    savedContent: initial,
+    dirty: false,
+    status: "editing",
+  };
+  renderAll();
+}
+
+function handleMemoDraftChange(tabId: string, card: FolderCard, value: string): void {
+  if (!state.memoEditor || state.memoEditor.tabId !== tabId || state.memoEditor.filePath !== card.path) {
+    return;
+  }
+  state.memoEditor.draft = value;
+  state.memoEditor.dirty = value !== state.memoEditor.savedContent;
+  state.memoEditor.status = "editing";
+  syncMemoCardSnapshot(tabId, card.path, value);
+  updateMemoStatusBadgeDom(tabId, card.path, "편집 중", true);
+
+  if (memoSaveTimer !== null) {
+    window.clearTimeout(memoSaveTimer);
+  }
+  memoSaveTimer = window.setTimeout(() => {
+    memoSaveTimer = null;
+    void flushMemoSave(false);
+  }, 450);
+}
+
+function handleCommitEditMemo(tabId: string, card: FolderCard, value: string): void {
+  if (!state.memoEditor || state.memoEditor.tabId !== tabId || state.memoEditor.filePath !== card.path) {
+    return;
+  }
+  state.memoEditor.draft = value;
+  state.memoEditor.dirty = value !== state.memoEditor.savedContent;
+  void flushMemoSave(true);
+}
+
+// [ID 4.9] 우클릭 '폴더 메모 추가/편집' -> folder_memo.txt 생성 후 즉시 메모 카드 생성 및 편집 진입
+async function createOrEditFolderMemo(tabId: string): Promise<void> {
+  const tab = state.tabs.find((t) => t.id === tabId);
+  if (!tab) return;
+  const existing = tab.snapshot?.cards.find((c) => c.isMemo);
+  if (existing) {
+    startEditMemoCard(tabId, existing.path);
+    return;
+  }
+  try {
+    const memoPath = await createFolderMemo(tab.rootPath);
+    await refreshTabQuietly(tabId);
+    const updatedTab = state.tabs.find((t) => t.id === tabId);
+    const memoCard =
+      updatedTab?.snapshot?.cards.find((c) => c.isMemo) ??
+      updatedTab?.snapshot?.cards.find((c) => normalizePathKey(c.path) === normalizePathKey(memoPath));
+    if (memoCard) {
+      startEditMemoCard(tabId, memoCard.path);
+    }
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+// [ID 4.9] 창 숨기기 전 편집 중이던 폴더 메모 즉시 안전 저장
+async function hideWindowSafely(): Promise<void> {
+  if (state.memoEditor) {
+    await flushMemoSave(true);
+  }
+  await hideMainWindow();
 }
 
 // [ID 5.4] 보드 내 초고속 검색 컨트롤러 (Rust 인메모리 + 한글 초성 검색)
@@ -164,7 +345,7 @@ const searchController = createSearchController({
   },
   shouldHideWindowOnEmptyEsc: () => state.escToHideWindow,
   onHideWindow: () => {
-    void hideMainWindow();
+    void hideWindowSafely();
   },
   onOpenHit: (hit: SearchHit) => {
     const active = getActiveTab(state);
@@ -1090,9 +1271,85 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
       label: "Windows 원본 메뉴 더보기 ▸",
       onSelect: () => void openWindowsShellContextMenu(actionPaths, false, false),
     });
+  } else if (target.card?.isMemo) {
+    // [ID 4.9] 폴더 메모 카드 전용 우클릭 메뉴 (편집 · 접기 · 독립 형광펜/굵게 · 메모장 열기 · 삭제)
+    const card = target.card;
+    const cardStateKey = getCardStateKey(card);
+    const cardStyleKey = getCardStyleKey(card);
+    const isCollapsed = state.collapsedCards.has(cardStateKey);
+    items.push({
+      label: "메모 편집",
+      shortcut: "Enter",
+      icon: "pencil",
+      disabled: Boolean(card.memoReadOnlyReason),
+      onSelect: () => startEditMemoCard(target.tabId, card.path),
+    });
+    items.push({
+      label: isCollapsed ? "메모 카드 펼치기" : "메모 카드 접기",
+      shortcut: "Space",
+      icon: isCollapsed ? "chevron-down" : "chevron-right",
+      onSelect: () => toggleCardCollapse(cardStateKey),
+    });
+    items.push({ separator: true });
+    items.push({
+      label: "형광펜",
+      shortcut: "=",
+      icon: "highlighter",
+      onSelect: () => {
+        const anchor = boardPanesEl.querySelector<HTMLElement>(
+          `.wfb-card[data-card-path="${CSS.escape(card.path)}"] .wfb-card-header`,
+        );
+        highlightPalette.open(
+          anchor,
+          cardStyleKey,
+          state.highlights.get(cardStyleKey) ?? null,
+          state.lastHighlightColor,
+        );
+      },
+    });
+    items.push({
+      label: state.boldItems.has(cardStyleKey) ? "굵게 해제" : "굵게",
+      shortcut: "Ctrl+B",
+      icon: "bold",
+      onSelect: () => toggleBold([cardStyleKey]),
+    });
+    items.push({ separator: true });
+    items.push({
+      label: "메모장(기본 앱)으로 열기",
+      icon: "file-text",
+      onSelect: () => void openItem(card.path),
+    });
+    items.push({
+      label: "탐색기에서 보기",
+      icon: "external-link",
+      onSelect: () => void revealItem(card.path),
+    });
+    items.push({ separator: true });
+    items.push({
+      label: "메모 삭제 (휴지통)",
+      icon: "trash-2",
+      danger: true,
+      onSelect: () => {
+        if (state.memoEditor?.filePath === card.path) {
+          state.memoEditor = null;
+        }
+        void performTrashPaths([card.path]);
+      },
+    });
   } else if (target.kind === "card-empty" || target.kind === "empty") {
-    // [ID 6.3] 카드 내부 빈 공간 / 보드 빈 캔버스 우클릭 -> 새로 만들기·붙여넣기·정렬·배경 원본 메뉴 전용
+    // [ID 6.3 / 4.9] 카드 내부 빈 공간 / 보드 빈 캔버스 우클릭 -> 새로 만들기·폴더 메모 추가·붙여넣기·정렬·배경 원본 메뉴
     const destDir = target.parentPath || target.cardPath || active?.rootPath || "";
+    const targetTab = state.tabs.find((t) => t.id === target.tabId) ?? active;
+    const isRootLevelEmpty = target.kind === "empty" || Boolean(target.card?.isRootFiles);
+    if (isRootLevelEmpty && targetTab) {
+      const hasMemo = Boolean(targetTab.snapshot?.cards.some((c) => c.isMemo));
+      items.push({
+        label: hasMemo ? "폴더 메모 편집" : "폴더 메모 추가",
+        icon: "file-text",
+        onSelect: () => void createOrEditFolderMemo(targetTab.id),
+      });
+      items.push({ separator: true });
+    }
     items.push({
       label: "새 파일",
       shortcut: "N",
@@ -1972,6 +2229,15 @@ function createBoardCallbacks(): FlowBoardCallbacks {
     onContextMenu: (e, target) => {
       handleContextMenu(e, target);
     },
+    onStartEditMemo: (tabId, card) => {
+      startEditMemoCard(tabId, card.path);
+    },
+    onMemoDraftChange: (tabId, card, value) => {
+      handleMemoDraftChange(tabId, card, value);
+    },
+    onCommitEditMemo: (tabId, card, value) => {
+      handleCommitEditMemo(tabId, card, value);
+    },
   };
 }
 
@@ -1982,6 +2248,9 @@ function renderAll(): void {
 
   renderTabBar(tabBarEl, state, {
     onSelectTab: (tabId) => {
+      if (state.memoEditor && state.memoEditor.tabId !== tabId) {
+        void flushMemoSave(true);
+      }
       state.activeTabId = tabId;
       state.selectedPaths.clear();
       state.selectionAnchorPath = null;
@@ -2186,6 +2455,9 @@ async function navigateTab(
   titleOverride?: string,
   options?: { recordHistory?: boolean },
 ): Promise<void> {
+  if (state.memoEditor && state.memoEditor.tabId === tabId) {
+    await flushMemoSave(true);
+  }
   const tab = state.tabs.find((t) => t.id === tabId);
   if (!tab) return;
 
@@ -2229,6 +2501,11 @@ async function navigateTab(
 async function refreshTabQuietly(tabId: string): Promise<void> {
   const tab = state.tabs.find((t) => t.id === tabId);
   if (!tab || tab.loading) return;
+  // [ID 4.9] 메모 편집 중 watcher 리렌더로 커서·작성 중인 텍스트가 증발하지 않도록 편집 종료 시점까지 연기
+  if (state.memoEditor && state.memoEditor.tabId === tabId) {
+    pendingRefreshTabIds.add(tabId);
+    return;
+  }
 
   try {
     const snapshot = await loadBoardSnapshot(tab.rootPath);
@@ -2272,6 +2549,9 @@ async function openTab(
 
 function closeTab(tabId: string): void {
   if (state.tabs.length <= 1) return;
+  if (state.memoEditor && state.memoEditor.tabId === tabId) {
+    void flushMemoSave(true);
+  }
   const idx = state.tabs.findIndex((t) => t.id === tabId);
   if (idx === -1) return;
   state.tabs.splice(idx, 1);
@@ -2393,6 +2673,7 @@ async function bootstrap(): Promise<void> {
     onOpenFilePath: (path) => void openItem(path),
     onEnterFolder: (tabId, folderPath, folderName, forceNewTab) =>
       enterFolder(tabId, folderPath, folderName, forceNewTab),
+    onStartEditMemoCard: (tabId, cardPath) => startEditMemoCard(tabId, cardPath),
     onToggleCardCollapse: (cardPath) => {
       const { key, isUnmovedRoot } = resolveActiveCardStateKey(cardPath);
       if (isUnmovedRoot) return;
@@ -2438,14 +2719,31 @@ async function bootstrap(): Promise<void> {
       moveFolderCardByDelta(rootPath, orderKey, delta),
     onTogglePinFocusedItem: (parentPath, itemPath) => togglePinItem(parentPath, itemPath),
     onOpenHighlightPalette: (anchorEl, targetPath) => {
+      const active = getActiveTab(state);
+      const focusedMemo =
+        active && active.focusedItemPath === null
+          ? active.snapshot?.cards.find((c) => c.isMemo && c.path === targetPath)
+          : undefined;
+      const styleKey = focusedMemo ? getCardStyleKey(focusedMemo) : targetPath;
       highlightPalette.open(
         anchorEl,
-        targetPath,
-        state.highlights.get(targetPath) ?? null,
+        styleKey,
+        state.highlights.get(styleKey) ?? null,
         state.lastHighlightColor,
       );
     },
-    onToggleBoldTarget: (targetPath) => toggleBold(resolveActionPaths(targetPath)),
+    onToggleBoldTarget: (targetPath) => {
+      const active = getActiveTab(state);
+      const focusedMemo =
+        active && active.focusedItemPath === null
+          ? active.snapshot?.cards.find((c) => c.isMemo && c.path === targetPath)
+          : undefined;
+      if (focusedMemo) {
+        toggleBold([getCardStyleKey(focusedMemo)]);
+        return;
+      }
+      toggleBold(resolveActionPaths(targetPath));
+    },
     onUndo: () => {
       const snap = popUndoSnapshot(state);
       if (!snap) return;
@@ -2566,19 +2864,21 @@ async function bootstrap(): Promise<void> {
       return changed;
     },
     onHideWindow: () => {
-      void hideMainWindow();
+      void hideWindowSafely();
     },
     onCopySelected: () => {
       const active = getActiveTab(state);
       const cardObj = active?.snapshot?.cards.find((c) => c.path === active.focusedCardPath);
-      const fallback = active?.focusedItemPath ?? (cardObj && !cardObj.isRootFiles ? cardObj.path : null);
+      const fallback =
+        active?.focusedItemPath ?? (cardObj && !cardObj.isRootFiles && !cardObj.isMemo ? cardObj.path : null);
       const paths = resolveActionPaths(fallback);
       performCopyOrCut("copy", paths);
     },
     onCutSelected: () => {
       const active = getActiveTab(state);
       const cardObj = active?.snapshot?.cards.find((c) => c.path === active.focusedCardPath);
-      const fallback = active?.focusedItemPath ?? (cardObj && !cardObj.isRootFiles ? cardObj.path : null);
+      const fallback =
+        active?.focusedItemPath ?? (cardObj && !cardObj.isRootFiles && !cardObj.isMemo ? cardObj.path : null);
       const paths = resolveActionPaths(fallback);
       performCopyOrCut("cut", paths);
     },
@@ -2600,6 +2900,9 @@ async function bootstrap(): Promise<void> {
     },
     onTrashSelected: () => {
       const active = getActiveTab(state);
+      const focusedCard = active?.snapshot?.cards.find((c) => c.path === active.focusedCardPath);
+      // [ID 4.9] 메모 카드 헤더 포커스 시 실수 Del 삭제 차단 (우클릭 '메모 삭제'로만 명시적 삭제)
+      if (active?.focusedItemPath === null && focusedCard?.isMemo) return;
       const fallback = active?.focusedItemPath ?? active?.focusedCardPath ?? null;
       const paths = resolveActionPaths(fallback);
       if (paths.length > 0 && !(paths.length === 1 && paths[0] === active?.rootPath)) {
@@ -2617,7 +2920,7 @@ async function bootstrap(): Promise<void> {
       if (!active?.snapshot) return;
       const ordered = getOrderedCards(state, active.rootPath, active.snapshot.cards);
       const targetCard = ordered[idx];
-      if (!targetCard) return;
+      if (!targetCard || targetCard.isMemo) return;
       const paths = resolveActionPaths(active.focusedItemPath);
       if (paths.length > 0) {
         void performMoveItems(paths, targetCard.path);
@@ -2691,10 +2994,30 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  // [ID 4.9] 앱 종료·창 숨김 시 편집 중이던 폴더 메모 미저장 내용 최후 플러시
+  window.addEventListener("beforeunload", () => {
+    if (state.memoEditor) {
+      void flushMemoSave(false);
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && state.memoEditor) {
+      void flushMemoSave(false);
+    }
+  });
+
   // [ID 5.4] 글로벌 단축키·트레이 호출 시 Everything 스타일 검색창 자동 포커스
   await onBoardSummoned(() => {
     if (!state.autoFocusSearchOnSummon) return;
-    if (isSettingsModalOpen() || isShortcutModalOpen() || isNameModalOpen() || state.renamingPath) return;
+    if (
+      isSettingsModalOpen() ||
+      isShortcutModalOpen() ||
+      isNameModalOpen() ||
+      state.renamingPath ||
+      state.memoEditor
+    ) {
+      return;
+    }
     if (addressBarEditing) {
       addressBarEditing = false;
       renderToolbar();

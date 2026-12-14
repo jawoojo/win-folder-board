@@ -12,6 +12,7 @@ export interface KeyboardActions {
   onFocusUpdated: (tab: TabState) => void;
   onOpenFilePath: (path: string) => void;
   onEnterFolder: (tabId: string, folderPath: string, folderName: string, forceNewTab: boolean) => void;
+  onStartEditMemoCard: (tabId: string, cardPath: string) => void;
   onToggleCardCollapse: (cardPath: string) => void;
   onToggleSubfolder: (folderPath: string) => void;
   onToggleCardHeightLock: (cardPath: string) => void;
@@ -424,16 +425,20 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
     const cards = Array.from(pane.querySelectorAll<HTMLElement>(".wfb-card"));
     if (cards.length === 0) return;
 
-    // [ID 6.6] Ctrl/⌘ + A -> 현재 포커스 카드 전체 항목 선택
+    // [ID 6.6] Ctrl/⌘ + A -> 현재 포커스 카드 전체 항목 선택 (폴더 메모 카드는 제외)
     if (mod && !e.altKey && !e.shiftKey && e.code === "KeyA") {
       if (tab.focusedCardPath) {
+        const cardEl = pane.querySelector<HTMLElement>(
+          `.wfb-card[data-card-path="${CSS.escape(tab.focusedCardPath)}"]`,
+        );
+        if (cardEl?.dataset.isMemo === "1") return;
         e.preventDefault();
         actions.onSelectAllInCard(tab.id, tab.focusedCardPath);
       }
       return;
     }
 
-    // [ID 6.5] F2 / R -> 제자리 인라인 이름 바꾸기
+    // [ID 6.5] F2 / R -> 제자리 인라인 이름 바꾸기 (직속 카드 · 폴더 메모 카드는 파일명 고정이므로 제외)
     if (
       (!mod && !e.altKey && !e.shiftKey && e.code === "F2") ||
       (!mod && !e.altKey && !e.shiftKey && e.code === "KeyR")
@@ -443,7 +448,12 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
         const cardEl = pane.querySelector<HTMLElement>(
           `.wfb-card[data-card-path="${CSS.escape(tab.focusedCardPath ?? "")}"]`,
         );
-        if (tab.focusedItemPath === null && cardEl?.dataset.isRootFiles === "1") return;
+        if (
+          tab.focusedItemPath === null &&
+          (cardEl?.dataset.isRootFiles === "1" || cardEl?.dataset.isMemo === "1")
+        ) {
+          return;
+        }
         e.preventDefault();
         actions.onStartRename(targetPath);
       }
@@ -743,6 +753,10 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
         const cardEl = pane.querySelector<HTMLElement>(
           `.wfb-card[data-card-path="${CSS.escape(tab.focusedCardPath)}"]`,
         );
+        if (cardEl?.dataset.isMemo === "1") {
+          actions.onStartEditMemoCard(tab.id, tab.focusedCardPath);
+          return;
+        }
         if (cardEl && cardEl.dataset.isRootFiles !== "1") {
           actions.onEnterFolder(tab.id, tab.focusedCardPath, cardEl.dataset.cardName ?? "폴더", mod);
         }
