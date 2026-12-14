@@ -1,9 +1,12 @@
 import type {
   BasecampInfo,
+  BoardSnapshot,
   CardSizeConfig,
   ContextMenuMode,
+  DetailSortConfig,
   FileSortMode,
   FolderCard,
+  FolderViewMode,
   FsEntry,
   HighlightColor,
   QuickPlace,
@@ -152,6 +155,9 @@ export interface AppState {
   // [ID 6.1] 파일 기본 정렬 모드 (기본값: 최근 수정순) & 폴더별 개별 정렬 오버라이드
   fileSortMode: FileSortMode;
   folderSortModes: Map<string, FileSortMode>;
+  // [ID 4.10] 폴더별 뷰 모드 기억 (기본: board, 자세히 보기 지정 폴더만 저장) & 1열 자세히 보기 컬럼 정렬
+  folderViewModes: Map<string, FolderViewMode>;
+  detailSort: DetailSortConfig;
   // [ID 4.1.1] Flow 열 너비(px) 및 N분할 스냅 모드(원본 플러그인 [ID 6.5.108] 계승)
   columnWidth: number;
   flowSplitMode: boolean;
@@ -234,6 +240,8 @@ export function createInitialState(): AppState {
     showCardBorders: true,
     fileSortMode: "modified",
     folderSortModes: new Map(),
+    folderViewModes: new Map(),
+    detailSort: { key: "modified", dir: "desc" },
     columnWidth: DEFAULT_COLUMN_WIDTH,
     flowSplitMode: true,
     flowCols: DEFAULT_FLOW_COLS,
@@ -400,10 +408,93 @@ export function cardWindowKey(tabId: string, cardPath: string): string {
   return `${tabId}::${cardPath}`;
 }
 
-// [ID 4.7] 경로로 현재 탭의 FsEntry 빠른 조회 (키보드 포커스 이동 시 상태바 갱신용)
+// [ID 4.10] 폴더별 실효 뷰 모드 조회 (미지정 폴더는 기본 Flow 보드)
+export function resolveFolderViewMode(
+  state: AppState,
+  rootPath: string | null | undefined,
+): FolderViewMode {
+  if (!rootPath) return "board";
+  return state.folderViewModes.get(rootPath) ?? "board";
+}
+
+// [ID 4.10] 1열 자세히 보기용 직속 항목(폴더+파일) 추출 및 핀·컬럼 기준 정렬
+// -> 핀 고정 항목 최상단 > 폴더 우선 > 파일 순서를 유지하며 선택 컬럼(이름·수정일·유형·크기)으로 정렬
+export function getDetailOrderedEntries(state: AppState, snapshot: BoardSnapshot): FsEntry[] {
+  const raw: FsEntry[] = [];
+  for (const card of snapshot.cards) {
+    if (card.isMemo) continue;
+    if (card.isRootFiles) {
+      raw.push(...card.items);
+    } else {
+      raw.push({
+        name: card.name,
+        path: card.path,
+        isDir: true,
+        extension: null,
+        size: 0,
+        modifiedMs: card.modifiedMs ?? 0,
+        createdMs: card.createdMs ?? 0,
+        isCloudPlaceholder: false,
+      });
+    }
+  }
+
+  const pinnedList = state.pinnedItems.get(snapshot.rootPath) ?? [];
+  const pinRank = new Map<string, number>();
+  pinnedList.forEach((p, idx) => pinRank.set(p, idx));
+
+  const { key, dir } = state.detailSort;
+  const sign = dir === "asc" ? 1 : -1;
+  const compareName = (a: FsEntry, b: FsEntry) =>
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+
+  raw.sort((a, b) => {
+    const pa = pinRank.get(a.path);
+    const pb = pinRank.get(b.path);
+    if (pa !== undefined && pb !== undefined) return pa - pb;
+    if (pa !== undefined) return -1;
+    if (pb !== undefined) return 1;
+
+    if (a.isDir !== b.isDir) {
+      return a.isDir ? -1 : 1;
+    }
+
+    let cmp = 0;
+    if (key === "name") {
+      cmp = compareName(a, b);
+    } else if (key === "modified") {
+      cmp = a.modifiedMs - b.modifiedMs;
+    } else if (key === "type") {
+      const ta = a.isDir ? "" : (a.extension ?? "").toLowerCase();
+      const tb = b.isDir ? "" : (b.extension ?? "").toLowerCase();
+      cmp = ta.localeCompare(tb, undefined, { sensitivity: "base" });
+    } else if (key === "size") {
+      cmp = a.size - b.size;
+    }
+
+    if (cmp !== 0) return cmp * sign;
+    return compareName(a, b);
+  });
+
+  return raw;
+}
+
+// [ID 4.7] 경로로 현재 탭의 FsEntry 빠른 조회 (키보드 포커스 이동 시 상태바 갱신용, 자세히 보기 1단계 폴더 포함)
 export function findEntryByPath(state: AppState, tab: TabState | null, itemPath: string | null): FsEntry | null {
   if (!tab?.snapshot || !itemPath) return null;
   for (const card of tab.snapshot.cards) {
+    if (!card.isRootFiles && !card.isMemo && card.path === itemPath) {
+      return {
+        name: card.name,
+        path: card.path,
+        isDir: true,
+        extension: null,
+        size: 0,
+        modifiedMs: card.modifiedMs ?? 0,
+        createdMs: card.createdMs ?? 0,
+        isCloudPlaceholder: false,
+      };
+    }
     for (const item of card.items) {
       if (item.path === itemPath) return item;
     }

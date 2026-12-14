@@ -50,15 +50,19 @@ import {
   getCardSizeConfig,
   getCardStateKey,
   getCardStyleKey,
+  getDetailOrderedEntries,
   getOrderedCards,
   isItemPinned,
   resolveFolderSortMode,
+  resolveFolderViewMode,
 } from "./state/store";
 import type {
   BoardSnapshot,
   CardSizePreset,
+  DetailSortKey,
   FolderCard,
   FolderOneShotSort,
+  FolderViewMode,
   FsEntry,
   HighlightColor,
   SearchHit,
@@ -1599,6 +1603,50 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
   openContextMenu(e.clientX, e.clientY, items);
 }
 
+// [ID 4.10] 현재 탭 폴더의 뷰 모드 전환 (2D Flow 보드 <-> 1열 자세히 보기, 폴더별 기억)
+function setActiveFolderViewMode(mode: FolderViewMode): void {
+  const active = getActiveTab(state);
+  if (!active) return;
+  const cur = resolveFolderViewMode(state, active.rootPath);
+  if (cur === mode) return;
+  if (state.memoEditor) {
+    void flushMemoSave(true);
+  }
+  if (mode === "detail") {
+    state.folderViewModes.set(active.rootPath, "detail");
+    active.focusedCardPath = active.rootPath;
+    active.focusedItemPath = null;
+  } else {
+    state.folderViewModes.delete(active.rootPath);
+    active.focusedCardPath = null;
+    active.focusedItemPath = null;
+  }
+  state.selectedPaths.clear();
+  state.selectionAnchorPath = null;
+  scheduleSave(state);
+  showToast(mode === "detail" ? "1열 자세히 보기 (이 폴더에 기억됨)" : "2D Flow 보드 보기");
+  renderAll();
+}
+
+function toggleActiveFolderViewMode(): void {
+  const active = getActiveTab(state);
+  if (!active) return;
+  const next: FolderViewMode = resolveFolderViewMode(state, active.rootPath) === "detail" ? "board" : "detail";
+  setActiveFolderViewMode(next);
+}
+
+// [ID 4.10] 1열 자세히 보기 컬럼 정렬 토글 (동일 컬럼 클릭 시 오름/내림차순 전환)
+function changeDetailSort(key: DetailSortKey): void {
+  if (state.detailSort.key === key) {
+    state.detailSort = { key, dir: state.detailSort.dir === "asc" ? "desc" : "asc" };
+  } else {
+    const defaultDir = key === "name" || key === "type" ? "asc" : "desc";
+    state.detailSort = { key, dir: defaultDir };
+  }
+  scheduleSave(state);
+  renderAll();
+}
+
 // [ID 6.1] 폴더별 개별 파일 정렬 토글 (전역 기본값과 같아지면 오버라이드 자동 해제)
 function toggleCardSortMode(cardPath: string, resetToDefault: boolean): void {
   if (resetToDefault) {
@@ -1969,120 +2017,147 @@ function renderToolbar(): void {
   searchController.attachInput(searchInput, searchBox);
   right.appendChild(searchBox);
 
-  const fileSortBtn = document.createElement("button");
-  fileSortBtn.type = "button";
-  fileSortBtn.className = "wfb-tool-btn";
-  fileSortBtn.title =
-    state.fileSortMode === "modified"
-      ? "파일 정렬: 최근 수정순 (클릭하여 이름순 전환)"
-      : "파일 정렬: 이름순 (클릭하여 최근 수정순 전환)";
-  fileSortBtn.appendChild(createIcon(state.fileSortMode === "modified" ? "clock" : "arrow-down-az", 15));
-  fileSortBtn.addEventListener("click", () => {
-    state.fileSortMode = state.fileSortMode === "modified" ? "name" : "modified";
-    scheduleSave(state);
-    showToast(state.fileSortMode === "modified" ? "파일 정렬: 최근 수정순" : "파일 정렬: 이름순");
-    renderAll();
-  });
-  right.appendChild(fileSortBtn);
+  // [ID 4.10] 2D Flow 보드 <-> 1열 자세히 보기 1클릭 세그먼트 스위치 (현재 탭·폴더별 기억, 단축키 V)
+  const activeViewMode = resolveFolderViewMode(state, active?.rootPath);
+  const isDetailView = activeViewMode === "detail";
 
-  const folderSortBtn = document.createElement("button");
-  folderSortBtn.type = "button";
-  folderSortBtn.className = "wfb-tool-btn";
-  folderSortBtn.title = "폴더 1회 정렬 (정렬 후 자유 드래그 가능)";
-  folderSortBtn.appendChild(createIcon("arrow-up-down", 15));
-  folderSortBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    togglePopoverMenu(folderSortBtn, [
-      { id: "name-asc", label: "폴더 이름순 (A→Z)", onSelect: () => applyOneShotFolderSort("name-asc") },
-      { id: "name-desc", label: "폴더 이름 역순 (Z→A)", onSelect: () => applyOneShotFolderSort("name-desc") },
-      { id: "count-desc", label: "항목 많은 순", onSelect: () => applyOneShotFolderSort("count-desc") },
-      { id: "modified-desc", label: "최근 수정 순", onSelect: () => applyOneShotFolderSort("modified-desc") },
-    ]);
-  });
-  right.appendChild(folderSortBtn);
+  const viewToggle = document.createElement("div");
+  viewToggle.className = "wfb-view-toggle";
 
-  const sep1 = document.createElement("div");
-  sep1.className = "wfb-tool-sep";
-  right.appendChild(sep1);
+  const boardModeBtn = document.createElement("button");
+  boardModeBtn.type = "button";
+  boardModeBtn.className = `wfb-view-toggle-btn${!isDetailView ? " is-active" : ""}`;
+  boardModeBtn.title = "2D Flow 보드 보기 (V)";
+  boardModeBtn.appendChild(createIcon("layout-grid", 13));
+  boardModeBtn.addEventListener("click", () => setActiveFolderViewMode("board"));
+  viewToggle.appendChild(boardModeBtn);
 
-  const bulkSizeBtn = document.createElement("button");
-  bulkSizeBtn.type = "button";
-  bulkSizeBtn.className = "wfb-tool-btn";
-  bulkSizeBtn.title = "카드 크기 일괄 적용 & 높이 강제 고정";
-  bulkSizeBtn.appendChild(createIcon("layout-grid", 15));
-  bulkSizeBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    togglePopoverMenu(bulkSizeBtn, [
-      { id: "s", label: "전체 1/3열", onSelect: () => applyBulkCardSize("s") },
-      { id: "m", label: "전체 1/2열 (기본)", onSelect: () => applyBulkCardSize("m") },
-      { id: "l", label: "전체 1열 (꽉참)", onSelect: () => applyBulkCardSize("l") },
-      { id: "inf", label: "전체 ∞ (자동 확장)", onSelect: () => applyBulkCardSize("inf") },
-      { id: "sep1", label: "", separator: true, onSelect: () => {} },
-      { id: "lock-all", label: "전체 높이 강제 고정", icon: "lock", onSelect: () => applyBulkCardSize("lock-all") },
-      { id: "unlock-all", label: "전체 높이 고정 해제", icon: "unlock", onSelect: () => applyBulkCardSize("unlock-all") },
-      { id: "sep2", label: "", separator: true, onSelect: () => {} },
-      { id: "reset", label: "기본 크기로 초기화", icon: "refresh-cw", onSelect: () => applyBulkCardSize("reset") },
-    ]);
-  });
-  right.appendChild(bulkSizeBtn);
+  const detailModeBtn = document.createElement("button");
+  detailModeBtn.type = "button";
+  detailModeBtn.className = `wfb-view-toggle-btn${isDetailView ? " is-active" : ""}`;
+  detailModeBtn.title = "1열 자세히 보기 — 수정일·유형·크기 정렬 (V)";
+  detailModeBtn.appendChild(createIcon("list", 13));
+  detailModeBtn.addEventListener("click", () => setActiveFolderViewMode("detail"));
+  viewToggle.appendChild(detailModeBtn);
 
-  // [ID 4.1.7] Flow 열 N분할 스냅 토글 <-> 자유 열 너비 단순 토글 버튼 (옵시디언 원본 스타일)
-  const splitSnapBtn = document.createElement("button");
-  splitSnapBtn.type = "button";
-  splitSnapBtn.className = `wfb-tool-btn${state.flowSplitMode ? " is-active" : ""}`;
-  splitSnapBtn.title = state.flowSplitMode
-    ? `열 분할 스냅 (${state.flowCols}분할) — 클릭하여 자유 너비로 전환`
-    : "자유 열 너비 — 클릭하여 N분할 스냅으로 전환";
-  splitSnapBtn.appendChild(createIcon("columns-3", 15));
-  splitSnapBtn.addEventListener("click", () => {
-    state.flowSplitMode = !state.flowSplitMode;
-    scheduleSave(state);
-    showToast(state.flowSplitMode ? `열 분할 스냅 (${state.flowCols}분할)` : "자유 열 너비 모드");
-    renderAll();
-  });
-  right.appendChild(splitSnapBtn);
+  right.appendChild(viewToggle);
 
-  const dateBtn = document.createElement("button");
-  dateBtn.type = "button";
-  dateBtn.className = `wfb-tool-btn${state.showCompactDate ? " is-active" : ""}`;
-  dateBtn.title = "카드 우측 5글자 압축 날짜 표시 토글 (M)";
-  dateBtn.appendChild(createIcon("calendar", 15));
-  dateBtn.addEventListener("click", () => {
-    state.showCompactDate = !state.showCompactDate;
-    scheduleSave(state);
-    renderAll();
-  });
-  right.appendChild(dateBtn);
+  if (!isDetailView) {
+    const fileSortBtn = document.createElement("button");
+    fileSortBtn.type = "button";
+    fileSortBtn.className = "wfb-tool-btn";
+    fileSortBtn.title =
+      state.fileSortMode === "modified"
+        ? "파일 정렬: 최근 수정순 (클릭하여 이름순 전환)"
+        : "파일 정렬: 이름순 (클릭하여 최근 수정순 전환)";
+    fileSortBtn.appendChild(createIcon(state.fileSortMode === "modified" ? "clock" : "arrow-down-az", 15));
+    fileSortBtn.addEventListener("click", () => {
+      state.fileSortMode = state.fileSortMode === "modified" ? "name" : "modified";
+      scheduleSave(state);
+      showToast(state.fileSortMode === "modified" ? "파일 정렬: 최근 수정순" : "파일 정렬: 이름순");
+      renderAll();
+    });
+    right.appendChild(fileSortBtn);
 
-  const guidesBtn = document.createElement("button");
-  guidesBtn.type = "button";
-  guidesBtn.className = `wfb-tool-btn${state.showSubfolderGuides ? " is-active" : ""}`;
-  guidesBtn.title = state.showSubfolderGuides
-    ? "하위 폴더 세로 계층선: 켜짐 (호버·포커스 시 표시)"
-    : "하위 폴더 세로 계층선: 꺼짐";
-  guidesBtn.appendChild(createIcon("list-tree", 15));
-  guidesBtn.addEventListener("click", () => {
-    state.showSubfolderGuides = !state.showSubfolderGuides;
-    scheduleSave(state);
-    showToast(state.showSubfolderGuides ? "하위 폴더 계층선 켜짐" : "하위 폴더 계층선 꺼짐");
-    renderAll();
-  });
-  right.appendChild(guidesBtn);
+    const folderSortBtn = document.createElement("button");
+    folderSortBtn.type = "button";
+    folderSortBtn.className = "wfb-tool-btn";
+    folderSortBtn.title = "폴더 1회 정렬 (정렬 후 자유 드래그 가능)";
+    folderSortBtn.appendChild(createIcon("arrow-up-down", 15));
+    folderSortBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      togglePopoverMenu(folderSortBtn, [
+        { id: "name-asc", label: "폴더 이름순 (A→Z)", onSelect: () => applyOneShotFolderSort("name-asc") },
+        { id: "name-desc", label: "폴더 이름 역순 (Z→A)", onSelect: () => applyOneShotFolderSort("name-desc") },
+        { id: "count-desc", label: "항목 많은 순", onSelect: () => applyOneShotFolderSort("count-desc") },
+        { id: "modified-desc", label: "최근 수정 순", onSelect: () => applyOneShotFolderSort("modified-desc") },
+      ]);
+    });
+    right.appendChild(folderSortBtn);
 
-  const bordersBtn = document.createElement("button");
-  bordersBtn.type = "button";
-  bordersBtn.className = `wfb-tool-btn${state.showCardBorders ? " is-active" : ""}`;
-  bordersBtn.title = state.showCardBorders
-    ? "카드 테두리·배경: 상시 표시 (클릭하여 미니멀 모드로 전환)"
-    : "카드 테두리·배경: 포커스 시만 표시 (클릭하여 상시 표시)";
-  bordersBtn.appendChild(createIcon("square", 14));
-  bordersBtn.addEventListener("click", () => {
-    state.showCardBorders = !state.showCardBorders;
-    scheduleSave(state);
-    showToast(state.showCardBorders ? "카드 테두리·배경: 상시 표시" : "카드 테두리·배경: 포커스 시만");
-    renderAll();
-  });
-  right.appendChild(bordersBtn);
+    const sep1 = document.createElement("div");
+    sep1.className = "wfb-tool-sep";
+    right.appendChild(sep1);
+
+    const bulkSizeBtn = document.createElement("button");
+    bulkSizeBtn.type = "button";
+    bulkSizeBtn.className = "wfb-tool-btn";
+    bulkSizeBtn.title = "카드 크기 일괄 적용 & 높이 강제 고정";
+    bulkSizeBtn.appendChild(createIcon("layout-grid", 15));
+    bulkSizeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      togglePopoverMenu(bulkSizeBtn, [
+        { id: "s", label: "전체 1/3열", onSelect: () => applyBulkCardSize("s") },
+        { id: "m", label: "전체 1/2열 (기본)", onSelect: () => applyBulkCardSize("m") },
+        { id: "l", label: "전체 1열 (꽉참)", onSelect: () => applyBulkCardSize("l") },
+        { id: "inf", label: "전체 ∞ (자동 확장)", onSelect: () => applyBulkCardSize("inf") },
+        { id: "sep1", label: "", separator: true, onSelect: () => {} },
+        { id: "lock-all", label: "전체 높이 강제 고정", icon: "lock", onSelect: () => applyBulkCardSize("lock-all") },
+        { id: "unlock-all", label: "전체 높이 고정 해제", icon: "unlock", onSelect: () => applyBulkCardSize("unlock-all") },
+        { id: "sep2", label: "", separator: true, onSelect: () => {} },
+        { id: "reset", label: "기본 크기로 초기화", icon: "refresh-cw", onSelect: () => applyBulkCardSize("reset") },
+      ]);
+    });
+    right.appendChild(bulkSizeBtn);
+
+    // [ID 4.1.7] Flow 열 N분할 스냅 토글 <-> 자유 열 너비 단순 토글 버튼 (옵시디언 원본 스타일)
+    const splitSnapBtn = document.createElement("button");
+    splitSnapBtn.type = "button";
+    splitSnapBtn.className = `wfb-tool-btn${state.flowSplitMode ? " is-active" : ""}`;
+    splitSnapBtn.title = state.flowSplitMode
+      ? `열 분할 스냅 (${state.flowCols}분할) — 클릭하여 자유 너비로 전환`
+      : "자유 열 너비 — 클릭하여 N분할 스냅으로 전환";
+    splitSnapBtn.appendChild(createIcon("columns-3", 15));
+    splitSnapBtn.addEventListener("click", () => {
+      state.flowSplitMode = !state.flowSplitMode;
+      scheduleSave(state);
+      showToast(state.flowSplitMode ? `열 분할 스냅 (${state.flowCols}분할)` : "자유 열 너비 모드");
+      renderAll();
+    });
+    right.appendChild(splitSnapBtn);
+
+    const dateBtn = document.createElement("button");
+    dateBtn.type = "button";
+    dateBtn.className = `wfb-tool-btn${state.showCompactDate ? " is-active" : ""}`;
+    dateBtn.title = "카드 우측 5글자 압축 날짜 표시 토글 (M)";
+    dateBtn.appendChild(createIcon("calendar", 15));
+    dateBtn.addEventListener("click", () => {
+      state.showCompactDate = !state.showCompactDate;
+      scheduleSave(state);
+      renderAll();
+    });
+    right.appendChild(dateBtn);
+
+    const guidesBtn = document.createElement("button");
+    guidesBtn.type = "button";
+    guidesBtn.className = `wfb-tool-btn${state.showSubfolderGuides ? " is-active" : ""}`;
+    guidesBtn.title = state.showSubfolderGuides
+      ? "하위 폴더 세로 계층선: 켜짐 (호버·포커스 시 표시)"
+      : "하위 폴더 세로 계층선: 꺼짐";
+    guidesBtn.appendChild(createIcon("list-tree", 15));
+    guidesBtn.addEventListener("click", () => {
+      state.showSubfolderGuides = !state.showSubfolderGuides;
+      scheduleSave(state);
+      showToast(state.showSubfolderGuides ? "하위 폴더 계층선 켜짐" : "하위 폴더 계층선 꺼짐");
+      renderAll();
+    });
+    right.appendChild(guidesBtn);
+
+    const bordersBtn = document.createElement("button");
+    bordersBtn.type = "button";
+    bordersBtn.className = `wfb-tool-btn${state.showCardBorders ? " is-active" : ""}`;
+    bordersBtn.title = state.showCardBorders
+      ? "카드 테두리·배경: 상시 표시 (클릭하여 미니멀 모드로 전환)"
+      : "카드 테두리·배경: 포커스 시만 표시 (클릭하여 상시 표시)";
+    bordersBtn.appendChild(createIcon("square", 14));
+    bordersBtn.addEventListener("click", () => {
+      state.showCardBorders = !state.showCardBorders;
+      scheduleSave(state);
+      showToast(state.showCardBorders ? "카드 테두리·배경: 상시 표시" : "카드 테두리·배경: 포커스 시만");
+      renderAll();
+    });
+    right.appendChild(bordersBtn);
+  }
 
   const themeBtn = document.createElement("button");
   themeBtn.type = "button";
@@ -2261,7 +2336,8 @@ function createBoardCallbacks(): FlowBoardCallbacks {
       state.renamingPath = null;
       renderAll();
     },
-    onEmptyAreaClick: (tabId, cardPath) => {
+    onEmptyAreaClick: (tabId, _cardPath) => {
+      // [ID 6.6] 보드 빈 여백·카드 빈 여백 클릭 -> 선택 및 카드/항목 포커스 완전 해제 (카드 제목으로 튀는 현상 제거)
       const tab = state.tabs.find((t) => t.id === tabId);
       let changed = false;
       if (state.selectedPaths.size > 0) {
@@ -2269,12 +2345,8 @@ function createBoardCallbacks(): FlowBoardCallbacks {
         state.selectionAnchorPath = null;
         changed = true;
       }
-      if (tab && cardPath && tab.focusedCardPath !== cardPath) {
-        tab.focusedCardPath = cardPath;
-        tab.focusedItemPath = null;
-        state.inspectedEntry = null;
-        changed = true;
-      } else if (tab && tab.focusedItemPath !== null) {
+      if (tab && (tab.focusedCardPath !== null || tab.focusedItemPath !== null)) {
+        tab.focusedCardPath = null;
         tab.focusedItemPath = null;
         state.inspectedEntry = null;
         changed = true;
@@ -2299,6 +2371,9 @@ function createBoardCallbacks(): FlowBoardCallbacks {
     },
     onCommitEditMemo: (tabId, card, value) => {
       handleCommitEditMemo(tabId, card, value);
+    },
+    onChangeDetailSort: (key) => {
+      changeDetailSort(key);
     },
   };
 }
@@ -2851,20 +2926,27 @@ async function bootstrap(): Promise<void> {
     onToggleSettingsModal: () => openSettingsDialog(),
     onRangeSelect: (tabId, cardPath, anchorPath, focusPath) => {
       const tab = state.tabs.find((t) => t.id === tabId);
-      const card = tab?.snapshot?.cards.find((c) => c.path === cardPath);
-      if (!tab || !card) return;
-      const flatRows = flattenCardRows(state, card);
-      const aIdx = flatRows.findIndex((r) => r.entry.path === anchorPath);
-      const bIdx = flatRows.findIndex((r) => r.entry.path === focusPath);
+      if (!tab?.snapshot) return;
+      const isDetail = resolveFolderViewMode(state, tab.rootPath) === "detail";
+      let orderedPaths: string[] = [];
+      if (isDetail) {
+        orderedPaths = getDetailOrderedEntries(state, tab.snapshot).map((entry) => entry.path);
+      } else {
+        const card = tab.snapshot.cards.find((c) => c.path === cardPath);
+        if (!card) return;
+        orderedPaths = flattenCardRows(state, card).map((r) => r.entry.path);
+      }
+      const aIdx = orderedPaths.indexOf(anchorPath);
+      const bIdx = orderedPaths.indexOf(focusPath);
       state.selectedPaths.clear();
       if (aIdx !== -1 && bIdx !== -1) {
         const [start, end] = aIdx <= bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
         for (let i = start; i <= end; i++) {
-          state.selectedPaths.add(flatRows[i].entry.path);
+          state.selectedPaths.add(orderedPaths[i]);
         }
       }
       state.selectionAnchorPath = anchorPath;
-      tab.focusedCardPath = cardPath;
+      tab.focusedCardPath = isDetail ? tab.rootPath : cardPath;
       tab.focusedItemPath = focusPath;
       state.inspectedEntry = findEntryByPath(state, tab, focusPath);
       renderAll();
@@ -2872,11 +2954,18 @@ async function bootstrap(): Promise<void> {
     },
     onSelectAllInCard: (tabId, cardPath) => {
       const tab = state.tabs.find((t) => t.id === tabId);
-      const card = tab?.snapshot?.cards.find((c) => c.path === cardPath);
-      if (!tab || !card) return;
-      const flatRows = flattenCardRows(state, card);
+      if (!tab?.snapshot) return;
+      const isDetail = resolveFolderViewMode(state, tab.rootPath) === "detail";
       state.selectedPaths.clear();
-      for (const r of flatRows) state.selectedPaths.add(r.entry.path);
+      if (isDetail) {
+        for (const entry of getDetailOrderedEntries(state, tab.snapshot)) {
+          state.selectedPaths.add(entry.path);
+        }
+      } else {
+        const card = tab.snapshot.cards.find((c) => c.path === cardPath);
+        if (!card) return;
+        for (const r of flattenCardRows(state, card)) state.selectedPaths.add(r.entry.path);
+      }
       showToast(`${state.selectedPaths.size}개 항목 전체 선택`);
       renderAll();
     },
@@ -2897,8 +2986,23 @@ async function bootstrap(): Promise<void> {
         void clearClipboardFiles().catch(() => {});
         changed = true;
       }
-      if (changed) renderAll();
-      return changed;
+      if (changed) {
+        renderAll();
+        return true;
+      }
+
+      // [ID 1.7] 단계별 안정감 Esc -> 일시 상태가 없으면 남아 있는 카드·항목 포커스를 먼저 해제하고,
+      // 포커스까지 완전히 비어 있을 때만 다음 Esc에서 창을 트레이로 숨김
+      const active = getActiveTab(state);
+      if (active && (active.focusedCardPath !== null || active.focusedItemPath !== null)) {
+        active.focusedCardPath = null;
+        active.focusedItemPath = null;
+        state.inspectedEntry = null;
+        applyFocusDom(boardPanesEl, active, false);
+        renderStatusBar(statusBarEl, state);
+        return true;
+      }
+      return false;
     },
     onHideWindow: () => {
       void hideWindowSafely();
@@ -2989,6 +3093,9 @@ async function bootstrap(): Promise<void> {
       state.showCompactDate = !state.showCompactDate;
       scheduleSave(state);
       renderAll();
+    },
+    onToggleViewMode: () => {
+      toggleActiveFolderViewMode();
     },
     onNewTab: () => {
       const root = state.basecamp?.defaultRoot ?? ".";

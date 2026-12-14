@@ -211,6 +211,8 @@ pub fn load_board_snapshot(
             is_memo: false,
             memo_content: None,
             memo_read_only_reason: None,
+            modified_ms: 0,
+            created_ms: 0,
             items: root_files,
             total_count: total,
         });
@@ -239,6 +241,8 @@ pub fn load_board_snapshot(
             is_memo: true,
             memo_content,
             memo_read_only_reason,
+            modified_ms: memo.modified_ms,
+            created_ms: memo.created_ms,
             items: Vec::new(),
             total_count: line_count,
         });
@@ -254,6 +258,8 @@ pub fn load_board_snapshot(
             is_memo: false,
             memo_content: None,
             memo_read_only_reason: None,
+            modified_ms: folder.modified_ms,
+            created_ms: folder.created_ms,
             items,
             total_count,
         });

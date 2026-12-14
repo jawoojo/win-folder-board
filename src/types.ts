@@ -17,6 +17,8 @@ export interface FolderCard {
   isMemo?: boolean;
   memoContent?: string;
   memoReadOnlyReason?: "too-large" | "cloud-placeholder" | null;
+  modifiedMs?: number;
+  createdMs?: number;
   items: FsEntry[];
   totalCount: number;
 }
@@ -70,6 +72,15 @@ export type ThemeMode = "system" | "light" | "dark";
 // [ID 6.3] 우클릭 컨텍스트 메뉴 기본 동작 (하이브리드 0ms 전용 메뉴 vs Windows 원본 셸 메뉴)
 export type ContextMenuMode = "hybrid" | "native";
 
+// [ID 4.10] 폴더별 뷰 모드 (2D Flow 보드 vs 1열 자세히 보기) 및 자세히 보기 컬럼 정렬 설정
+export type FolderViewMode = "board" | "detail";
+export type DetailSortKey = "name" | "modified" | "type" | "size";
+export type SortDirection = "asc" | "desc";
+export interface DetailSortConfig {
+  key: DetailSortKey;
+  dir: SortDirection;
+}
+
 // [ID 7.1] state.json 영속 스키마 (완전 비파괴 로컬 메타데이터)
 export interface PersistedTabRecord {
   rootPath: string;
@@ -100,6 +111,8 @@ export interface PersistedState {
   activeTabIndex: number;
   folderOrder: Record<string, string[]>;
   folderSortModes?: Record<string, FileSortMode>;
+  folderViewModes?: Record<string, FolderViewMode>;
+  detailSort?: DetailSortConfig;
   cardSizes: Record<string, CardSizeConfig>;
   collapsedCards: string[];
   expandedSubfolders?: string[];

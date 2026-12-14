@@ -1058,6 +1058,240 @@ body.is-row-resizing {
   background: var(--bg-focused-row);
 }
 
+/* [ID 4.10] 툴바 보드 <-> 1열 자세히 보기 미니 세그먼트 스위치 */
+.wfb-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 1px;
+  border-radius: 7px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-subtle);
+}
+
+.wfb-view-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--icon-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.wfb-view-toggle-btn:hover {
+  color: var(--text-normal);
+}
+
+.wfb-view-toggle-btn.is-active {
+  background: var(--bg-primary);
+  color: var(--text-normal);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* [ID 4.10] 1열 자세히 보기(Detail View) 레이아웃 · 컬럼 헤더 · 컴팩트 폴더 메모 배너 */
+.wfb-pane.is-detail-pane {
+  display: flex;
+  flex-direction: column;
+  overflow-x: auto;
+  overflow-y: auto;
+  padding: 8px 14px 16px;
+}
+
+.wfb-pane.is-detail-pane::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.wfb-pane.is-detail-pane::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.wfb-pane.is-detail-pane::-webkit-scrollbar-thumb {
+  background: var(--border-focus-card);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.wfb-detail-memo-bar {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-m);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.wfb-detail-memo-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  min-height: 20px;
+}
+
+.wfb-detail-memo-icon {
+  color: var(--icon-muted);
+  flex-shrink: 0;
+}
+
+.wfb-detail-memo-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-normal);
+  flex-shrink: 0;
+}
+
+.wfb-detail-memo-preview {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wfb-detail-memo-status {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--folder-accent);
+  font-weight: 500;
+}
+
+.wfb-detail-memo-btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-s);
+  background: var(--bg-primary);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wfb-detail-memo-btn:hover {
+  color: var(--text-normal);
+  background: var(--bg-hover);
+}
+
+.wfb-detail-memo-editor {
+  margin-top: 6px;
+  height: 110px;
+}
+
+.wfb-card.wfb-detail-card {
+  width: 100%;
+  min-width: 560px;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.wfb-detail-header {
+  position: sticky;
+  top: -8px;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 142px 104px 88px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--bg-primary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.wfb-detail-col-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  padding: 3px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.wfb-detail-col-btn.is-right {
+  justify-content: flex-end;
+}
+
+.wfb-detail-col-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.wfb-detail-col-btn.is-active {
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.wfb-detail-sort-arrow {
+  color: var(--text-muted);
+}
+
+.wfb-detail-list {
+  display: flex;
+  flex-direction: column;
+  padding-top: 2px;
+}
+
+.wfb-row.wfb-detail-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 142px 104px 88px;
+  align-items: center;
+  gap: 8px;
+  height: 27px;
+  min-height: 27px;
+  padding: 0 8px !important;
+  border-radius: var(--radius-s);
+}
+
+.wfb-detail-cell {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wfb-detail-cell-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wfb-detail-cell-date,
+.wfb-detail-cell-type,
+.wfb-detail-cell-size {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wfb-detail-cell-size {
+  text-align: right;
+}
+
+.wfb-detail-empty {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 12.5px;
+}
+
 /* [ID 4.1.4] 2단계 이상 하위 폴더 세로 계층선 (obsidian-plugin-styles.css [ID 6.7.31] 계승) */
 /* -> .has-subfolder-guides 켜짐 시 카드 호버·포커스 상태에서만 부드럽게 노출해 평소 깔끔함 유지 */
 .wfb-row.has-tree-guides {

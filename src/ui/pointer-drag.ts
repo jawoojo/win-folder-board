@@ -492,8 +492,9 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
         const rowIsDir = rowEl.dataset.isDir === "1";
         const rowDepth = Number(rowEl.dataset.depth ?? "0");
 
+        const isDetailMode = cardEl.dataset.isDetail === "1";
         const isExpanded = rowIsDir && state.expandedSubfolders.has(rowPath);
-        if (rowIsDir && !isExpanded && isValidFileDropDest(movePaths, rowPath)) {
+        if (!isDetailMode && rowIsDir && !isExpanded && isValidFileDropDest(movePaths, rowPath)) {
           if (springTargetPath !== rowPath) {
             clearSpring();
             springTargetPath = rowPath;

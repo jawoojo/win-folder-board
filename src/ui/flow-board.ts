@@ -17,8 +17,17 @@ import {
   getOrderedCards,
   isItemPinned,
   resolveFolderSortMode,
+  resolveFolderViewMode,
 } from "../state/store";
-import type { CardSizeConfig, CardSizePreset, FolderCard, FsEntry, TabState } from "../types";
+import type {
+  CardSizeConfig,
+  CardSizePreset,
+  DetailSortKey,
+  FolderCard,
+  FsEntry,
+  TabState,
+} from "../types";
+import { renderDetailPane } from "./detail-view";
 import { formatCompactDate } from "./format";
 import { createIcon } from "./icons";
 import { createNativeEntryIcon } from "./native-icons";
@@ -192,6 +201,8 @@ export interface ContextMenuTarget {
 // [ID 6.3 / 6.6] 행 내 파일명 텍스트 우측 빈 여백 판별 공용 헬퍼
 // -> flow-board(좌클릭·더블클릭·우클릭)와 pointer-drag(러버밴드 다중 선택 시작)가 동일한 경계를 공유
 export function isPointInRowEmptySpace(rowEl: HTMLElement, clientX: number): boolean {
+  // [ID 4.10] 1열 자세히 보기 행은 전체 너비가 컬럼 셀이므로 빈 여백으로 오인하지 않음
+  if (rowEl.classList.contains("wfb-detail-row")) return false;
   if (rowEl.querySelector(".wfb-inline-rename")) return false;
   const enterBtn = rowEl.querySelector<HTMLElement>(".wfb-row-enter");
   if (enterBtn) {
@@ -235,6 +246,7 @@ export interface FlowBoardCallbacks {
   onStartEditMemo: (tabId: string, card: FolderCard) => void;
   onMemoDraftChange: (tabId: string, card: FolderCard, value: string) => void;
   onCommitEditMemo: (tabId: string, card: FolderCard, value: string) => void;
+  onChangeDetailSort: (key: DetailSortKey) => void;
 }
 
 interface FlowColumnMetrics {
@@ -506,12 +518,13 @@ function applyPaneColumnWidth(pane: HTMLElement, state: AppState): number {
 
 // [ID 4.1] Flow 단일 2D 보드 렌더러 (순수 좌우 가로 스크롤 + 다단 연속 이어짐 + 가상 윈도우 스크롤)
 export function renderBoardPanes(container: HTMLElement, state: AppState, cb: FlowBoardCallbacks): void {
-  const prevPaneState = new Map<string, { scrollLeft: number; rootPath: string }>();
+  const prevPaneState = new Map<string, { scrollLeft: number; scrollTop: number; rootPath: string }>();
   container.querySelectorAll<HTMLElement>(".wfb-pane[data-tab-id]").forEach((el) => {
     const id = el.dataset.tabId;
     if (id) {
       prevPaneState.set(id, {
         scrollLeft: el.scrollLeft,
+        scrollTop: el.scrollTop,
         rootPath: el.dataset.rootPath ?? "",
       });
     }
@@ -531,6 +544,16 @@ export function renderBoardPanes(container: HTMLElement, state: AppState, cb: Fl
 
   const primary = getActiveTab(state);
   if (primary) {
+    if (resolveFolderViewMode(state, primary.rootPath) === "detail") {
+      const detailPane = renderDetailPane(primary, state, cb);
+      container.appendChild(detailPane);
+      const prev = prevPaneState.get(primary.id);
+      if (prev && prev.rootPath === primary.rootPath) {
+        detailPane.scrollTop = prev.scrollTop;
+      }
+      return;
+    }
+
     const pane = renderSinglePane(primary, paneHeight, state, cb);
     container.appendChild(pane);
     applyPaneColumnWidth(pane, state);
@@ -1113,9 +1136,17 @@ function renderCard(
     const header = document.createElement("div");
     header.className = `wfb-card-header is-root-moved-header${isHeaderFocused ? " is-focused" : ""}`;
     header.dataset.cardPath = card.path;
-    header.addEventListener("click", () => {
+    header.addEventListener("click", (e) => {
+      // [ID 4.1] 좌측 화살표 클릭은 항상 1클릭 토글, 헤더 영역은 1클릭 선택 -> 이미 선택된 상태에서 2클릭 토글
+      const clickedChevron = Boolean((e.target as HTMLElement | null)?.closest(".wfb-chevron"));
+      const wasHeaderFocused =
+        tab.focusedCardPath === card.path &&
+        tab.focusedItemPath === null &&
+        state.selectedPaths.size === 0;
       cb.onFocusCardItem(tab.id, card.path, null);
-      cb.onToggleCardCollapse(cardStateKey);
+      if (clickedChevron || wasHeaderFocused) {
+        cb.onToggleCardCollapse(cardStateKey);
+      }
     });
 
     header.appendChild(createIcon("grip-horizontal", 12, "wfb-root-header-grip"));
@@ -1144,9 +1175,16 @@ function renderCard(
     const header = document.createElement("div");
     header.className = `wfb-card-header is-memo-header${isHeaderFocused ? " is-focused" : ""}`;
     header.dataset.cardPath = card.path;
-    header.addEventListener("click", () => {
+    header.addEventListener("click", (e) => {
+      const clickedChevron = Boolean((e.target as HTMLElement | null)?.closest(".wfb-chevron"));
+      const wasHeaderFocused =
+        tab.focusedCardPath === card.path &&
+        tab.focusedItemPath === null &&
+        state.selectedPaths.size === 0;
       cb.onFocusCardItem(tab.id, card.path, null);
-      cb.onToggleCardCollapse(cardStateKey);
+      if (clickedChevron || wasHeaderFocused) {
+        cb.onToggleCardCollapse(cardStateKey);
+      }
     });
 
     header.appendChild(createIcon(isCollapsed ? "chevron-right" : "chevron-down", 13, "wfb-chevron"));
@@ -1193,10 +1231,18 @@ function renderCard(
     header.className = `wfb-card-header${isHeaderFocused ? " is-focused" : ""}`;
     header.dataset.cardPath = card.path;
     const isRenamingCard = state.renamingPath === card.path;
-    header.addEventListener("click", () => {
+    header.addEventListener("click", (e) => {
       if (isRenamingCard) return;
+      // [ID 4.1] 좌측 화살표 클릭은 항상 1클릭 토글, 헤더 제목/바 영역은 1클릭 선택 · 2클릭 접기/펼치기
+      const clickedChevron = Boolean((e.target as HTMLElement | null)?.closest(".wfb-chevron"));
+      const wasHeaderFocused =
+        tab.focusedCardPath === card.path &&
+        tab.focusedItemPath === null &&
+        state.selectedPaths.size === 0;
       cb.onFocusCardItem(tab.id, card.path, null);
-      cb.onToggleCardCollapse(cardStateKey);
+      if (clickedChevron || wasHeaderFocused) {
+        cb.onToggleCardCollapse(cardStateKey);
+      }
     });
 
     header.appendChild(createIcon(isCollapsed ? "chevron-right" : "chevron-down", 13, "wfb-chevron"));
@@ -1802,8 +1848,14 @@ function createEntryRow(
       cb.onSelectRowClick(tab.id, cardPath, entry, allCardRows, { ctrl, shift });
       return;
     }
+    // [ID 4.1] 하위 폴더 행: 좌측 화살표 클릭은 1클릭 즉시 토글, 행 본문은 1클릭 선택 -> 이미 선택된 상태에서 2클릭 펼침/접기
+    const clickedChevron = Boolean((e.target as HTMLElement | null)?.closest(".wfb-row-chevron"));
+    const wasRowFocused =
+      tab.focusedCardPath === cardPath &&
+      tab.focusedItemPath === entry.path &&
+      state.selectedPaths.size === 0;
     cb.onSelectRowClick(tab.id, cardPath, entry, allCardRows, { ctrl: false, shift: false });
-    if (entry.isDir) {
+    if (entry.isDir && (clickedChevron || wasRowFocused)) {
       cb.onToggleSubfolder(entry.path);
     }
   });

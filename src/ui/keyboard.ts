@@ -1,5 +1,11 @@
 import type { AppState, CarryDirection } from "../state/store";
-import { findEntryByPath, flattenCardRows, getActiveTab, getOrderedCards } from "../state/store";
+import {
+  findEntryByPath,
+  flattenCardRows,
+  getActiveTab,
+  getDetailOrderedEntries,
+  getOrderedCards,
+} from "../state/store";
 import type { TabState } from "../types";
 
 export interface FocusTarget {
@@ -49,6 +55,7 @@ export interface KeyboardActions {
   onRefresh: () => void;
   onToggleSidebar: () => void;
   onToggleCompactDate: () => void;
+  onToggleViewMode: () => void;
   onNewTab: () => void;
   onCloseActiveTab: () => void;
   onSwitchTabByIndex: (idx: number) => void;
@@ -396,6 +403,12 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       actions.onToggleCompactDate();
       return;
     }
+    // [ID 4.10] V 키 -> 현재 폴더 2D Flow 보드 <-> 1열 자세히 보기 즉시 토글
+    if (!mod && !e.altKey && !e.shiftKey && e.code === "KeyV") {
+      e.preventDefault();
+      actions.onToggleViewMode();
+      return;
+    }
     if (!mod && !e.altKey && e.code === "Backspace") {
       e.preventDefault();
       actions.onGoParent();
@@ -504,29 +517,38 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 6.6] Shift + ↑/↓ -> 카드 내 범위 다중 선택 확장/축소
+    // [ID 6.6 / 4.10] Shift + ↑/↓ -> 카드(또는 자세히 보기 목록) 내 범위 다중 선택 확장/축소
     if (!mod && !e.altKey && e.shiftKey && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
-      if (!tab.focusedCardPath || !tab.snapshot) return;
-      const ordered = getOrderedCards(state, tab.rootPath, tab.snapshot.cards);
-      const cardObj = ordered.find((c) => c.path === tab.focusedCardPath);
-      if (!cardObj) return;
-      const flatRows = flattenCardRows(state, cardObj);
-      if (flatRows.length === 0) return;
+      if (!tab.snapshot) return;
+      const isDetailPane = pane.dataset.viewMode === "detail";
+      let orderedPaths: string[] = [];
+      let targetCardPath = tab.focusedCardPath ?? tab.rootPath;
+
+      if (isDetailPane) {
+        orderedPaths = getDetailOrderedEntries(state, tab.snapshot).map((entry) => entry.path);
+        targetCardPath = tab.rootPath;
+      } else {
+        if (!tab.focusedCardPath) return;
+        const ordered = getOrderedCards(state, tab.rootPath, tab.snapshot.cards);
+        const cardObj = ordered.find((c) => c.path === tab.focusedCardPath);
+        if (!cardObj) return;
+        orderedPaths = flattenCardRows(state, cardObj).map((r) => r.entry.path);
+        targetCardPath = cardObj.path;
+      }
+      if (orderedPaths.length === 0) return;
 
       e.preventDefault();
-      const curIdx = tab.focusedItemPath
-        ? flatRows.findIndex((r) => r.entry.path === tab.focusedItemPath)
-        : 0;
+      const curIdx = tab.focusedItemPath ? orderedPaths.indexOf(tab.focusedItemPath) : 0;
       const safeCur = curIdx === -1 ? 0 : curIdx;
       const step = e.code === "ArrowDown" ? 1 : -1;
-      const nextIdx = Math.max(0, Math.min(flatRows.length - 1, safeCur + step));
+      const nextIdx = Math.max(0, Math.min(orderedPaths.length - 1, safeCur + step));
       // [ID 6.6] 다중 선택이 비어 있으면 현재 포커스 항목을 새 앵커로 사용 (이전 카드/이전 선택 잔류 방지)
       const anchorPath =
         state.selectedPaths.size > 0 && state.selectionAnchorPath
           ? state.selectionAnchorPath
-          : flatRows[safeCur].entry.path;
-      const nextPath = flatRows[nextIdx].entry.path;
-      actions.onRangeSelect(tab.id, cardObj.path, anchorPath, nextPath);
+          : orderedPaths[safeCur];
+      const nextPath = orderedPaths[nextIdx];
+      actions.onRangeSelect(tab.id, targetCardPath, anchorPath, nextPath);
       return;
     }
 
@@ -776,8 +798,9 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 5.2] Space -> 폴더 헤더 / 하위 폴더 접기·펼치기
+    // [ID 5.2] Space -> 폴더 헤더 / 하위 폴더 접기·펼치기 (자세히 보기 모드에서는 트리 펼침 미사용)
     if (e.code === "Space" && !mod && !e.altKey) {
+      if (pane.dataset.viewMode === "detail") return;
       if (!tab.focusedCardPath) return;
       e.preventDefault();
 

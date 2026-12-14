@@ -278,11 +278,11 @@ function rerenderModalBody(): void {
     ),
   );
 
-  // [ID 1.7] Everything 스타일 Esc 창 숨기기 토글 (기본 ON)
+  // [ID 1.7] 단계별 Esc 창 숨기기 토글 (기본 ON)
   sec1.appendChild(
     createSettingRow(
       "Esc 키로 창 숨기기",
-      "열린 메뉴·선택·검색어를 먼저 취소하고, 취소할 항목이 없거나 빈 검색창일 때 Esc로 창을 트레이로 숨깁니다.",
+      "열린 메뉴·검색·선택·포커스를 단계별로 먼저 해제하고, 아무 포커스도 없을 때 Esc로 창을 트레이로 숨깁니다.",
       createToggleSwitch(state.escToHideWindow, (next) => {
         cb.onToggleEscToHideWindow(next);
         rerenderModalBody();
