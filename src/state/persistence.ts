@@ -53,6 +53,7 @@ export function serializeState(state: AppState): PersistedState {
     globalHotkey: state.globalHotkey,
     traySuspendEnabled: state.traySuspendEnabled,
     autoFocusSearchOnSummon: state.autoFocusSearchOnSummon,
+    escToHideWindow: state.escToHideWindow,
     pinnedTabOpensNewTab: state.pinnedTabOpensNewTab,
     contextMenuMode: state.contextMenuMode,
     sidebarOpen: state.sidebarOpen,
@@ -128,6 +129,9 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
     }
     if (typeof parsed.autoFocusSearchOnSummon === "boolean") {
       state.autoFocusSearchOnSummon = parsed.autoFocusSearchOnSummon;
+    }
+    if (typeof parsed.escToHideWindow === "boolean") {
+      state.escToHideWindow = parsed.escToHideWindow;
     }
     if (typeof parsed.pinnedTabOpensNewTab === "boolean") {
       state.pinnedTabOpensNewTab = parsed.pinnedTabOpensNewTab;

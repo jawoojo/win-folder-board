@@ -8,6 +8,8 @@ export interface SearchOverlayCallbacks {
   onOpenHit: (hit: SearchHit) => void;
   onJumpToHit: (hit: SearchHit) => void;
   onExitToBoard?: () => void;
+  shouldHideWindowOnEmptyEsc?: () => boolean;
+  onHideWindow?: () => void;
 }
 
 export interface SearchController {
@@ -198,6 +200,26 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
 
       if (e.code === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return;
+
+        // [ID 1.7] Everything 스타일(A안): Esc 숨기기 켜짐 시 검색어/결과가 있으면 1차 Esc로 검색어만 비우고, 빈 검색창이면 창 숨김
+        if (cb.shouldHideWindowOnEmptyEsc?.()) {
+          const hasQuery = el.value.length > 0 || lastQuery.length > 0;
+          if (hasQuery || dropdownEl !== null) {
+            lastQuery = "";
+            el.value = "";
+            if (debounceTimer !== null) {
+              window.clearTimeout(debounceTimer);
+              debounceTimer = null;
+            }
+            close();
+          } else {
+            cb.onHideWindow?.();
+          }
+          return;
+        }
+
         clearAndClose();
         cb.onExitToBoard?.();
         return;

@@ -286,9 +286,9 @@ pub fn show_main_window(app: &AppHandle) {
     let _ = window.emit("board-summoned", ());
 }
 
-// [ID 1.2] 메인 창 Show/Hide 토글 (트레이 클릭 & 글로벌 단축키 공용)
-// -> 창을 닫지 않고 숨김 유지하여 0.05초 체감 호출 달성 + 절전 옵션 활성 시에만 TrySuspend/Resume 호출
-pub fn toggle_main_window(app: &AppHandle) {
+// [ID 1.2 / 1.7] 메인 창 트레이 숨김 공용 헬퍼 (글로벌 단축키 · 트레이 · X 버튼 · Esc 숨김 공용)
+// -> 창 위치·검색 캐시를 즉시 플러시한 뒤 숨김 유지하여 0.05초 복귀와 데이터 무손실을 함께 보장
+pub fn hide_main_window(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -298,20 +298,30 @@ pub fn toggle_main_window(app: &AppHandle) {
         .map(|s| s.is_enabled())
         .unwrap_or(false);
 
+    if let Some(tracker) = app.try_state::<WindowBoundsState>() {
+        tracker.flush_now();
+    }
+    if let Some(search_idx) = app.try_state::<search::SearchIndexState>() {
+        search_idx.flush_cache_to_disk_async();
+    }
+    let _ = window.hide();
+    if suspend_enabled {
+        platform::suspend_webview(&window);
+    }
+}
+
+// [ID 1.2] 메인 창 Show/Hide 토글 (트레이 클릭 & 글로벌 단축키 공용)
+// -> 창을 닫지 않고 숨김 유지하여 0.05초 체감 호출 달성 + 절전 옵션 활성 시에만 TrySuspend/Resume 호출
+pub fn toggle_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+
     let visible = window.is_visible().unwrap_or(false);
     let focused = window.is_focused().unwrap_or(false);
 
     if visible && focused {
-        if let Some(tracker) = app.try_state::<WindowBoundsState>() {
-            tracker.flush_now();
-        }
-        if let Some(search_idx) = app.try_state::<search::SearchIndexState>() {
-            search_idx.flush_cache_to_disk_async();
-        }
-        let _ = window.hide();
-        if suspend_enabled {
-            platform::suspend_webview(&window);
-        }
+        hide_main_window(app);
     } else {
         show_main_window(app);
     }
@@ -408,23 +418,7 @@ pub fn run() {
             }
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                if let Some(tracker) = window.app_handle().try_state::<WindowBoundsState>() {
-                    tracker.flush_now();
-                }
-                if let Some(search_idx) = window.app_handle().try_state::<search::SearchIndexState>() {
-                    search_idx.flush_cache_to_disk_async();
-                }
-                let _ = window.hide();
-                let suspend_enabled = window
-                    .app_handle()
-                    .try_state::<TraySuspendState>()
-                    .map(|s| s.is_enabled())
-                    .unwrap_or(false);
-                if suspend_enabled {
-                    if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
-                        platform::suspend_webview(&wv);
-                    }
-                }
+                hide_main_window(window.app_handle());
             }
             _ => {}
         })
@@ -444,6 +438,7 @@ pub fn run() {
             commands::open_recycle_bin,
             commands::set_global_hotkey,
             commands::set_tray_suspend_enabled,
+            commands::hide_main_window,
             commands::watch_directories,
             commands::load_persisted_state,
             commands::save_persisted_state,

@@ -102,6 +102,8 @@ export interface AppState {
   traySuspendEnabled: boolean;
   // [ID 5.4] 글로벌 단축키·트레이 호출 시 상단 검색창 자동 포커스 (Everything 스타일, 기본 ON)
   autoFocusSearchOnSummon: boolean;
+  // [ID 1.7] 취소할 상태가 없거나 빈 검색창일 때 Esc 키로 창을 트레이로 숨기기 (Everything 스타일, 기본 ON)
+  escToHideWindow: boolean;
   // [ID 6.3] 우클릭 기본 메뉴 모드 ("hybrid"=0ms 전용 메뉴 / "native"=Windows 원본 셸 메뉴)
   contextMenuMode: ContextMenuMode;
   // [ID 4.6] Flow 카드 내 5글자 압축 날짜 표시 토글
@@ -189,6 +191,7 @@ export function createInitialState(): AppState {
     globalHotkey: DEFAULT_GLOBAL_HOTKEY,
     traySuspendEnabled: false,
     autoFocusSearchOnSummon: true,
+    escToHideWindow: true,
     contextMenuMode: "hybrid",
     showCompactDate: false,
     theme: "system",

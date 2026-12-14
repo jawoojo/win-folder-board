@@ -30,12 +30,7 @@ window.addEventListener("mousedown", (e) => {
   }
 });
 
-window.addEventListener("keydown", (e) => {
-  if (activeMenu && e.code === "Escape") {
-    e.preventDefault();
-    closeContextMenu();
-  }
-});
+// [ID 1.7] Esc 닫기는 keyboard.ts의 onHandleOverlayKey 중앙 체인에서 일원화 처리 -> 이중 닫힘(메뉴+창 숨김) 방지
 
 // [ID 6.3] 0ms 하이브리드 우클릭 컨텍스트 메뉴 (단축키 병기 + Windows 원본 메뉴 슬롯 포함)
 export function openContextMenu(clientX: number, clientY: number, items: ContextMenuItem[]): void {

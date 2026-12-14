@@ -154,6 +154,12 @@ export async function setTraySuspendEnabled(enabled: boolean): Promise<void> {
   await invoke("set_tray_suspend_enabled", { enabled });
 }
 
+// [ID 1.7] Esc 키로 메인 창을 트레이로 숨김 (창 위치·검색 캐시 플러시 및 선택적 절전 포함)
+export async function hideMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("hide_main_window");
+}
+
 // [ID 3.9] 활성 탭 경로 및 펼친 하위 폴더 실시간 감시 등록
 export async function watchDirectories(roots: string[], extraSubfolders: string[]): Promise<void> {
   if (!isTauriRuntime()) return;

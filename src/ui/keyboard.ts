@@ -29,6 +29,7 @@ export interface KeyboardActions {
   onRangeSelect: (tabId: string, cardPath: string, anchorPath: string, focusPath: string) => void;
   onSelectAllInCard: (tabId: string, cardPath: string) => void;
   onClearTransientStates: () => boolean;
+  onHideWindow: () => void;
   onCopySelected: () => void;
   onCutSelected: () => void;
   onPasteToFocused: () => void;
@@ -310,10 +311,19 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 6.6 / 6.7] Esc -> 들고 이동 취소 · 다중 선택 해제 · 잘라내기 클립보드 초기화
+    // [ID 6.6 / 6.7 / 1.7] Esc -> 1순위 들고 이동·다중 선택·잘라내기 취소 -> 2순위 비어 있을 때 창 트레이 숨김(옵션)
     if (e.code === "Escape") {
+      if (e.repeat) {
+        e.preventDefault();
+        return;
+      }
       if (actions.onClearTransientStates()) {
         e.preventDefault();
+        return;
+      }
+      if (state.escToHideWindow) {
+        e.preventDefault();
+        actions.onHideWindow();
       }
       return;
     }

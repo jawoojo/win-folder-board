@@ -1,3 +1,14 @@
+let activeCloseModal: (() => void) | null = null;
+
+// [ID 1.7] 이름 입력 모달 열림 여부/닫기 노출 -> 입력창 포커스가 빠진 상태에서도 Esc로 모달만 안전하게 닫기 위함
+export function isNameModalOpen(): boolean {
+  return activeCloseModal !== null;
+}
+
+export function closeNameModal(): void {
+  activeCloseModal?.();
+}
+
 // [ID 6.5] 새 파일 / 새 폴더 생성용 경량 모달 (WebView2 window.prompt 차단 대응 + 옵시디언 미니멀 디자인)
 export function openNamePromptModal(options: {
   title: string;
@@ -6,6 +17,8 @@ export function openNamePromptModal(options: {
   confirmLabel?: string;
   onConfirm: (value: string) => void | Promise<void>;
 }): void {
+  closeNameModal();
+
   const backdrop = document.createElement("div");
   backdrop.className = "wfb-modal-backdrop";
 
@@ -43,7 +56,13 @@ export function openNamePromptModal(options: {
   backdrop.appendChild(dialog);
   document.body.appendChild(backdrop);
 
-  const close = () => backdrop.remove();
+  const close = () => {
+    if (activeCloseModal === close) {
+      activeCloseModal = null;
+    }
+    backdrop.remove();
+  };
+  activeCloseModal = close;
 
   const submit = () => {
     const val = input.value.trim();

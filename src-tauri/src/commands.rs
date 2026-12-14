@@ -462,6 +462,13 @@ pub fn set_tray_suspend_enabled(
     Ok(())
 }
 
+// [ID 1.7] Esc 키 등으로 메인 창을 트레이로 즉시 숨김 (X 버튼 · 글로벌 단축키 숨김과 동일 경로)
+#[tauri::command]
+pub fn hide_main_window(app: AppHandle) -> Result<(), String> {
+    crate::hide_main_window(&app);
+    Ok(())
+}
+
 // [ID 3.9] 활성 탭 경로 및 펼친 하위 폴더 실시간 감시 등록
 #[tauri::command]
 pub fn watch_directories(

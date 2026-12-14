@@ -12,6 +12,10 @@ export interface PopoverMenuItem {
 let activeMenuEl: HTMLElement | null = null;
 let activeAnchorEl: HTMLElement | null = null;
 
+export function isPopoverMenuOpen(): boolean {
+  return activeMenuEl !== null;
+}
+
 export function closePopoverMenu(): void {
   if (activeMenuEl) {
     activeMenuEl.remove();
@@ -28,12 +32,7 @@ window.addEventListener("mousedown", (e) => {
   }
 });
 
-window.addEventListener("keydown", (e) => {
-  if (activeMenuEl && e.code === "Escape") {
-    e.preventDefault();
-    closePopoverMenu();
-  }
-});
+// [ID 1.7] Esc 닫기는 keyboard.ts의 onHandleOverlayKey 중앙 체인에서 일원화 처리 -> 이중 닫힘(팝오버+창 숨김) 방지
 
 // [ID 4.4] 네이티브 <select> 대체용 옵시디언 스타일 커스텀 팝오버 드롭다운
 export function togglePopoverMenu(anchorEl: HTMLElement, items: PopoverMenuItem[]): void {

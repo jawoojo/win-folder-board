@@ -6,6 +6,7 @@ import { createIcon } from "./icons";
 export interface SettingsModalCallbacks {
   onApplyGlobalHotkey: (shortcut: string) => Promise<boolean>;
   onToggleAutoFocusSearchOnSummon: (enabled: boolean) => void;
+  onToggleEscToHideWindow: (enabled: boolean) => void;
   onToggleTraySuspend: (enabled: boolean) => Promise<void>;
   onTogglePinnedTabNewTab: (enabled: boolean) => void;
   onChangeContextMenuMode: (mode: ContextMenuMode) => void;
@@ -272,6 +273,18 @@ function rerenderModalBody(): void {
       "단축키·트레이로 보드를 불러올 때 검색창에 즉시 포커스합니다. ↓ 키로 파일 목록 탐색으로 바로 넘어갑니다.",
       createToggleSwitch(state.autoFocusSearchOnSummon, (next) => {
         cb.onToggleAutoFocusSearchOnSummon(next);
+        rerenderModalBody();
+      }),
+    ),
+  );
+
+  // [ID 1.7] Everything 스타일 Esc 창 숨기기 토글 (기본 ON)
+  sec1.appendChild(
+    createSettingRow(
+      "Esc 키로 창 숨기기",
+      "열린 메뉴·선택·검색어를 먼저 취소하고, 취소할 항목이 없거나 빈 검색창일 때 Esc로 창을 트레이로 숨깁니다.",
+      createToggleSwitch(state.escToHideWindow, (next) => {
+        cb.onToggleEscToHideWindow(next);
         rerenderModalBody();
       }),
     ),

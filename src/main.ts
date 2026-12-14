@@ -7,6 +7,7 @@ import {
   createNewFolder,
   getBasecampInfo,
   getClipboardFiles,
+  hideMainWindow,
   loadBoardSnapshot,
   moveEntries,
   onBoardSummoned,
@@ -67,9 +68,9 @@ import { computeCardRowLimit, renderBoardPanes, scrollCardWindowInPlace } from "
 import { createHighlightPalette } from "./ui/highlight-palette";
 import { createIcon } from "./ui/icons";
 import { applyFocusDom, bindKeyboardNavigation, focusBoardFromOutside } from "./ui/keyboard";
-import { openNamePromptModal } from "./ui/name-modal";
+import { closeNameModal, isNameModalOpen, openNamePromptModal } from "./ui/name-modal";
 import { bindPointerDrag } from "./ui/pointer-drag";
-import { togglePopoverMenu } from "./ui/popover";
+import { closePopoverMenu, isPopoverMenuOpen, togglePopoverMenu } from "./ui/popover";
 import { createSearchController } from "./ui/search-overlay";
 import {
   closeSettingsModal,
@@ -160,6 +161,10 @@ const searchController = createSearchController({
     if (focusBoardFromOutside(boardPanesEl, state, active)) {
       renderStatusBar(statusBarEl, state);
     }
+  },
+  shouldHideWindowOnEmptyEsc: () => state.escToHideWindow,
+  onHideWindow: () => {
+    void hideMainWindow();
   },
   onOpenHit: (hit: SearchHit) => {
     const active = getActiveTab(state);
@@ -1307,6 +1312,11 @@ function openSettingsDialog(): void {
       showToast(
         enabled ? "호출 시 검색창 자동 포커스 켜짐" : "호출 시 검색창 자동 포커스 꺼짐",
       );
+    },
+    onToggleEscToHideWindow: (enabled) => {
+      state.escToHideWindow = enabled;
+      scheduleSave(state);
+      showToast(enabled ? "Esc 키로 창 숨기기 켜짐" : "Esc 키로 창 숨기기 꺼짐");
     },
     onToggleTraySuspend: async (enabled) => {
       state.traySuspendEnabled = enabled;
@@ -2468,9 +2478,27 @@ async function bootstrap(): Promise<void> {
         }
         return true;
       }
+      // [ID 1.7] 이름 입력 모달 · 컨텍스트 메뉴 · 팝오버 · 검색 드롭다운을 중앙 체인으로 일원화 -> Esc 1회당 1개 레이어만 닫기
+      if (isNameModalOpen()) {
+        if (e.code === "Escape") {
+          e.preventDefault();
+          closeNameModal();
+        }
+        return true;
+      }
       if (isContextMenuOpen() && e.code === "Escape") {
         e.preventDefault();
         closeContextMenu();
+        return true;
+      }
+      if (isPopoverMenuOpen() && e.code === "Escape") {
+        e.preventDefault();
+        closePopoverMenu();
+        return true;
+      }
+      if (searchController.isOpen() && e.code === "Escape") {
+        e.preventDefault();
+        searchController.close();
         return true;
       }
       return highlightPalette.handleKey(e);
@@ -2536,6 +2564,9 @@ async function bootstrap(): Promise<void> {
       }
       if (changed) renderAll();
       return changed;
+    },
+    onHideWindow: () => {
+      void hideMainWindow();
     },
     onCopySelected: () => {
       const active = getActiveTab(state);
@@ -2663,12 +2694,13 @@ async function bootstrap(): Promise<void> {
   // [ID 5.4] 글로벌 단축키·트레이 호출 시 Everything 스타일 검색창 자동 포커스
   await onBoardSummoned(() => {
     if (!state.autoFocusSearchOnSummon) return;
-    if (isSettingsModalOpen() || isShortcutModalOpen() || state.renamingPath) return;
+    if (isSettingsModalOpen() || isShortcutModalOpen() || isNameModalOpen() || state.renamingPath) return;
     if (addressBarEditing) {
       addressBarEditing = false;
       renderToolbar();
     }
     closeContextMenu();
+    closePopoverMenu();
     highlightPalette.close();
     searchController.focusSearch();
     window.requestAnimationFrame(() => {

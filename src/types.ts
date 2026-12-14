@@ -85,6 +85,7 @@ export interface PersistedState {
   globalHotkey?: string;
   traySuspendEnabled?: boolean;
   autoFocusSearchOnSummon?: boolean;
+  escToHideWindow?: boolean;
   pinnedTabOpensNewTab?: boolean;
   contextMenuMode?: ContextMenuMode;
   sidebarOpen: boolean;
