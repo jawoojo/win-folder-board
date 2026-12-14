@@ -3,7 +3,14 @@ import {
   loadPersistedStateRaw,
   savePersistedStateRaw,
 } from "../services/ipc";
-import type { CardSizeConfig, FileSortMode, HighlightColor, PathRemap, PersistedState } from "../types";
+import type {
+  CardSizeConfig,
+  FileSortMode,
+  FolderViewMode,
+  HighlightColor,
+  PathRemap,
+  PersistedState,
+} from "../types";
 import type { AppState, UndoSnapshot } from "./store";
 import {
   DEFAULT_COLUMN_WIDTH,
@@ -71,6 +78,8 @@ export function serializeState(state: AppState): PersistedState {
     activeTabIndex: activeIdx,
     folderOrder: mapToRecord(state.folderOrder),
     folderSortModes: mapToRecord(state.folderSortModes),
+    folderViewModes: mapToRecord(state.folderViewModes),
+    detailSort: state.detailSort,
     cardSizes: mapToRecord(state.cardSizes),
     collapsedCards: Array.from(state.collapsedCards),
     expandedSubfolders: Array.from(state.persistedExpandedSubfolders),
@@ -171,6 +180,23 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
         if (v === "modified" || v === "name") next.set(k, v);
       }
       state.folderSortModes = next;
+    }
+    if (parsed.folderViewModes && typeof parsed.folderViewModes === "object") {
+      const next = new Map<string, FolderViewMode>();
+      for (const [k, v] of Object.entries(parsed.folderViewModes)) {
+        if (v === "detail") next.set(k, v);
+      }
+      state.folderViewModes = next;
+    }
+    if (
+      parsed.detailSort &&
+      (parsed.detailSort.key === "name" ||
+        parsed.detailSort.key === "modified" ||
+        parsed.detailSort.key === "type" ||
+        parsed.detailSort.key === "size") &&
+      (parsed.detailSort.dir === "asc" || parsed.detailSort.dir === "desc")
+    ) {
+      state.detailSort = { key: parsed.detailSort.key, dir: parsed.detailSort.dir };
     }
     if (parsed.cardSizes && typeof parsed.cardSizes === "object") {
       state.cardSizes = new Map(Object.entries(parsed.cardSizes));
@@ -284,6 +310,12 @@ export function remapMetadataPaths(state: AppState, remaps: PathRemap[]): void {
   }
   state.folderSortModes = nextSortModes;
 
+  const nextViewModes = new Map<string, FolderViewMode>();
+  for (const [k, v] of state.folderViewModes.entries()) {
+    nextViewModes.set(rewritePath(k), v);
+  }
+  state.folderViewModes = nextViewModes;
+
   const nextCollapsed = new Set<string>();
   for (const k of state.collapsedCards) {
     nextCollapsed.add(rewriteStateKey(k));
@@ -338,6 +370,7 @@ export async function runOrphanGcIfDue(state: AppState): Promise<number> {
   const tracked = new Set<string>();
   for (const k of state.cardSizes.keys()) tracked.add(stripCardStateKeyPrefix(k).rawPath);
   for (const p of state.folderSortModes.keys()) tracked.add(p);
+  for (const p of state.folderViewModes.keys()) tracked.add(p);
   for (const k of state.collapsedCards) tracked.add(stripCardStateKeyPrefix(k).rawPath);
   for (const p of state.persistedExpandedSubfolders) tracked.add(p);
   for (const k of state.highlights.keys()) tracked.add(stripCardStateKeyPrefix(k).rawPath);
@@ -383,6 +416,7 @@ export async function runOrphanGcIfDue(state: AppState): Promise<number> {
     state.cardSizes.delete(`${ROOT_FILES_STATE_PREFIX}${p}`);
     state.cardSizes.delete(`${MEMO_CARD_STATE_PREFIX}${p}`);
     state.folderSortModes.delete(p);
+    state.folderViewModes.delete(p);
     state.collapsedCards.delete(p);
     state.collapsedCards.delete(`${ROOT_FILES_STATE_PREFIX}${p}`);
     state.collapsedCards.delete(`${MEMO_CARD_STATE_PREFIX}${p}`);

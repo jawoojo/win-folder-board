@@ -203,7 +203,8 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
         e.stopPropagation();
         if (e.repeat) return;
 
-        // [ID 1.7] Everything 스타일(A안): Esc 숨기기 켜짐 시 검색어/결과가 있으면 1차 Esc로 검색어만 비우고, 빈 검색창이면 창 숨김
+        // [ID 1.7] B안(안정감 우선): 검색어가 있으면 먼저 비우고, 빈 검색창에서 Esc 시 바로 닫지 않고 검색창만 이탈
+        // -> 이후 보드 포커스까지 모두 비어 있는 상태에서 Esc를 한 번 더 눌러야 창 숨김
         if (cb.shouldHideWindowOnEmptyEsc?.()) {
           const hasQuery = el.value.length > 0 || lastQuery.length > 0;
           if (hasQuery || dropdownEl !== null) {
@@ -215,7 +216,8 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
             }
             close();
           } else {
-            cb.onHideWindow?.();
+            el.blur();
+            close();
           }
           return;
         }

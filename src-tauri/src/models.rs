@@ -30,6 +30,11 @@ pub struct FolderCard {
     pub memo_content: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memo_read_only_reason: Option<String>,
+    // [ID 4.10] 1열 자세히 보기(Detail View)에서 하위 폴더의 수정일·생성일 표시 및 날짜 정렬용
+    #[serde(default)]
+    pub modified_ms: u64,
+    #[serde(default)]
+    pub created_ms: u64,
     pub items: Vec<FsEntry>,
     pub total_count: usize,
 }
