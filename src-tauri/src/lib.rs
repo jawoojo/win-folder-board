@@ -450,6 +450,8 @@ pub fn run() {
             commands::move_entries,
             commands::copy_entries,
             commands::trash_entries,
+            commands::create_folder_memo,
+            commands::write_folder_memo,
         ])
         .run(tauri::generate_context!())
         .expect("Win Folder Board 실행 중 오류가 발생했습니다");

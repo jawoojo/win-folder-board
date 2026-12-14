@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -17,6 +18,17 @@ use crate::watcher::DirWatcherState;
 
 // [ID 3.3] 단일 카드 초기 로딩 상한 -> 초대형 폴더(System32 등) 진입 시 프리징 방지(가상 스크롤 연동 전 안전선)
 const CARD_INITIAL_ITEM_LIMIT: usize = 300;
+// [ID 4.9] 폴더 메모 표준 파일명(기존 folder_memo.exe 100% 호환) 및 편집기 안전 용량 상한(256KB)
+const FOLDER_MEMO_FILENAME: &str = "folder_memo.txt";
+const FOLDER_MEMO_MAX_BYTES: u64 = 256 * 1024;
+
+// [ID 4.9] folder_memo.txt 읽기 -> UTF-8 BOM 제거 및 \r\n -> \n 정규화
+fn read_memo_file_normalized(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("폴더 메모 읽기 실패: {e}"))?;
+    let raw = String::from_utf8_lossy(&bytes);
+    let no_bom = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    Ok(no_bom.replace("\r\n", "\n").replace('\r', "\n"))
+}
 
 fn is_ignored_os_noise(name: &str) -> bool {
     matches!(
@@ -181,6 +193,12 @@ pub fn load_board_snapshot(
     });
     top_folders.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
 
+    // [ID 4.9] 루트 직속 folder_memo.txt 감지 -> 직속 파일 목록은 그대로 두고 전용 폴더 메모 카드도 함께 생성
+    let memo_entry = root_files
+        .iter()
+        .find(|e| e.name.eq_ignore_ascii_case(FOLDER_MEMO_FILENAME))
+        .cloned();
+
     let mut cards = Vec::new();
 
     // [ID 4.1] 루트 직속 파일 카드 -> 바탕화면 등 루트에 바로 놓인 파일을 맨 앞에 표시
@@ -190,8 +208,39 @@ pub fn load_board_snapshot(
             name: "직속 파일".into(),
             path: root_path.clone(),
             is_root_files: true,
+            is_memo: false,
+            memo_content: None,
+            memo_read_only_reason: None,
             items: root_files,
             total_count: total,
+        });
+    }
+
+    // [ID 4.9] 폴더 메모 카드 -> 클라우드 온라인 전용 파일·256KB 초과 파일은 자동 읽기를 차단해 안전 방어선 유지
+    if let Some(memo) = memo_entry {
+        let (memo_content, memo_read_only_reason, line_count) = if memo.is_cloud_placeholder {
+            (Some(String::new()), Some("cloud-placeholder".into()), 0)
+        } else if memo.size > FOLDER_MEMO_MAX_BYTES {
+            (Some(String::new()), Some("too-large".into()), 0)
+        } else {
+            let text = read_memo_file_normalized(Path::new(&memo.path)).unwrap_or_default();
+            let lines = if text.is_empty() {
+                0
+            } else {
+                text.split('\n').count()
+            };
+            (Some(text), None, lines)
+        };
+
+        cards.push(FolderCard {
+            name: "폴더 메모".into(),
+            path: memo.path,
+            is_root_files: false,
+            is_memo: true,
+            memo_content,
+            memo_read_only_reason,
+            items: Vec::new(),
+            total_count: line_count,
         });
     }
 
@@ -202,6 +251,9 @@ pub fn load_board_snapshot(
             name: folder.name,
             path: folder.path,
             is_root_files: false,
+            is_memo: false,
+            memo_content: None,
+            memo_read_only_reason: None,
             items,
             total_count,
         });
@@ -580,4 +632,60 @@ pub fn trash_entries(
     let count = fs_ops::trash_entries(&paths)?;
     search_index.remove_paths(&paths);
     Ok(count)
+}
+
+// [ID 4.9] 현재 폴더에 folder_memo.txt 생성 (이미 있으면 기존 파일·ADS 보존하고 경로만 반환)
+#[tauri::command]
+pub fn create_folder_memo(
+    search_index: State<'_, SearchIndexState>,
+    root_path: String,
+) -> Result<String, String> {
+    let dir = Path::new(&root_path);
+    if !dir.is_dir() {
+        return Err(format!("폴더를 찾을 수 없습니다: {root_path}"));
+    }
+    let memo_path = dir.join(FOLDER_MEMO_FILENAME);
+    if !memo_path.exists() {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&memo_path)
+            .map_err(|e| format!("폴더 메모 파일 생성 실패: {e}"))?;
+        search_index.patch_changed_paths(&[memo_path.clone()]);
+    }
+    Ok(memo_path.to_string_lossy().to_string())
+}
+
+// [ID 4.9] folder_memo.txt 안전 저장 -> UTF-8 + CRLF 변환 + 제자리 덮어쓰기(set_len)로 기존 folder_memo.exe NTFS ADS(:config) 무손실 보존
+#[tauri::command]
+pub fn write_folder_memo(
+    search_index: State<'_, SearchIndexState>,
+    root_path: String,
+    content: String,
+) -> Result<String, String> {
+    let dir = Path::new(&root_path);
+    if !dir.is_dir() {
+        return Err(format!("폴더를 찾을 수 없습니다: {root_path}"));
+    }
+    let memo_path = dir.join(FOLDER_MEMO_FILENAME);
+    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
+    let crlf = normalized.replace('\n', "\r\n");
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&memo_path)
+        .map_err(|e| format!("폴더 메모 파일 열기 실패: {e}"))?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("폴더 메모 위치 이동 실패: {e}"))?;
+    file.write_all(crlf.as_bytes())
+        .map_err(|e| format!("폴더 메모 쓰기 실패: {e}"))?;
+    file.set_len(crlf.len() as u64)
+        .map_err(|e| format!("폴더 메모 크기 정리 실패: {e}"))?;
+    file.sync_data()
+        .map_err(|e| format!("폴더 메모 디스크 동기화 실패: {e}"))?;
+
+    search_index.patch_changed_paths(&[memo_path.clone()]);
+    Ok(memo_path.to_string_lossy().to_string())
 }

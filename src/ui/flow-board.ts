@@ -13,6 +13,7 @@ import {
   getCardOrderKey,
   getCardSizeConfig,
   getCardStateKey,
+  getCardStyleKey,
   getOrderedCards,
   getSecondaryTab,
   isItemPinned,
@@ -233,6 +234,9 @@ export interface FlowBoardCallbacks {
   onCancelInlineRename: () => void;
   onEmptyAreaClick: (tabId: string, cardPath: string | null) => void;
   onContextMenu: (e: MouseEvent, target: ContextMenuTarget) => void;
+  onStartEditMemo: (tabId: string, card: FolderCard) => void;
+  onMemoDraftChange: (tabId: string, card: FolderCard, value: string) => void;
+  onCommitEditMemo: (tabId: string, card: FolderCard, value: string) => void;
 }
 
 interface FlowColumnMetrics {
@@ -623,6 +627,19 @@ function renderSinglePane(
 
       const target = e.target as HTMLElement | null;
       const hitCard = target?.closest<HTMLElement>(".wfb-card");
+
+      // [ID 4.9] 포커스/편집 중인 폴더 메모 카드가 세로 스크롤 가능할 때만 내부 세로 휠 허용, 그 외엔 보드 가로 휠
+      if (hitCard && hitCard.dataset.isMemo === "1" && e.deltaY !== 0) {
+        const isFocusedMemo =
+          hitCard.classList.contains("is-focused") ||
+          tab.focusedCardPath === hitCard.dataset.cardPath ||
+          Boolean(target?.closest(".wfb-memo-editor"));
+        const scrollBox = hitCard.querySelector<HTMLElement>(".wfb-memo-editor, .wfb-memo-viewer");
+        if (isFocusedMemo && scrollBox && scrollBox.scrollHeight > scrollBox.clientHeight + 1) {
+          return;
+        }
+      }
+
       const isFocusedWindowedCard = Boolean(
         hitCard &&
           hitCard.dataset.windowed === "true" &&
@@ -991,23 +1008,31 @@ function renderCard(
 ): HTMLElement {
   const isFocused = tab.focusedCardPath === card.path;
   const isHeaderFocused = isFocused && tab.focusedItemPath === null;
-  // [ID 6.1.1] 직속 파일 카드는 전용 상태 키(__ROOT_FILES__::path) 사용 + 0번 위치(헤더 없음)는 절대 접힘 불가
+  // [ID 6.1.1 / 4.9] 직속 파일·폴더 메모 카드는 전용 상태 키 사용 + 0번 위치 직속 카드(헤더 없음)는 절대 접힘 불가
   const cardStateKey = getCardStateKey(card);
+  const cardStyleKey = getCardStyleKey(card);
   const isRootMoved = card.isRootFiles && cardIndex > 0;
   const isCollapsed = card.isRootFiles && !isRootMoved ? false : state.collapsedCards.has(cardStateKey);
   const sizeCfg = getCardSizeConfig(state, cardStateKey);
-  const cardHl = state.highlights.get(card.path);
-  const cardBold = state.boldItems.has(card.path);
+  const cardHl = state.highlights.get(cardStyleKey);
+  const cardBold = state.boldItems.has(cardStyleKey);
   const orderKey = getCardOrderKey(card);
+  const isMemoEditing = Boolean(
+    card.isMemo &&
+      state.memoEditor &&
+      state.memoEditor.tabId === tab.id &&
+      state.memoEditor.filePath === card.path,
+  );
   const isCarryTarget = Boolean(
-    state.carry &&
+    !card.isMemo &&
+      state.carry &&
       state.carry.targetCardPath === card.path &&
       state.carry.targetFolderPath === card.path,
   );
 
-  const flatRows = isCollapsed ? [] : flattenCardRows(state, card);
+  const flatRows = isCollapsed || card.isMemo ? [] : flattenCardRows(state, card);
   const limit = computeCardRowLimit(sizeCfg, paneHeight);
-  const isWindowed = !isCollapsed && Number.isFinite(limit) && flatRows.length > limit;
+  const isWindowed = !isCollapsed && !card.isMemo && Number.isFinite(limit) && flatRows.length > limit;
   const winKey = cardWindowKey(tab.id, card.path);
   const maxOffset = isWindowed ? Math.max(0, flatRows.length - limit) : 0;
   const offset = isWindowed ? Math.max(0, Math.min(maxOffset, state.cardWindowOffsets.get(winKey) ?? 0)) : 0;
@@ -1020,6 +1045,7 @@ function renderCard(
   const section = document.createElement("article");
   section.className =
     `wfb-card${isFocused ? " is-focused" : ""}${card.isRootFiles ? " is-root-card" : ""}` +
+    `${card.isMemo ? " is-memo-card" : ""}${isMemoEditing ? " is-memo-editing" : ""}` +
     `${isRootMoved ? " is-root-moved" : ""}${isCollapsed ? " is-collapsed" : ""}` +
     `${sizeCfg.locked ? " is-height-locked" : ""}${isCarryTarget ? " is-carry-target" : ""}`;
   section.dataset.cardPath = card.path;
@@ -1027,6 +1053,7 @@ function renderCard(
   section.dataset.cardName = card.name;
   section.dataset.cardIndex = String(cardIndex);
   section.dataset.isRootFiles = card.isRootFiles ? "1" : "0";
+  section.dataset.isMemo = card.isMemo ? "1" : "0";
   section.dataset.windowed = isWindowed ? "true" : "false";
   section.dataset.hasMore = hasMoreBelow ? "true" : "false";
 
@@ -1077,7 +1104,13 @@ function renderCard(
   // [ID 6.6] 카드 빈 공간(스페이서·여백·비어 있음) 좌클릭 -> 다중 선택 해제
   section.addEventListener("click", (e) => {
     const targetEl = e.target as HTMLElement | null;
-    if (targetEl?.closest(".wfb-row, .wfb-card-header, button, input, .wfb-root-hover-zone")) return;
+    if (
+      targetEl?.closest(
+        ".wfb-row, .wfb-card-header, button, input, textarea, .wfb-root-hover-zone, .wfb-memo-body-wrap",
+      )
+    ) {
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.shiftKey) return;
     cb.onEmptyAreaClick(tab.id, card.path);
   });
@@ -1120,6 +1153,55 @@ function renderCard(
     count.textContent = String(card.totalCount);
     if (isWindowed) count.title = "포커스 후 휠로 카드 내부 스크롤 (기본 휠: 보드 가로 스크롤)";
     header.appendChild(count);
+
+    section.appendChild(header);
+  } else if (card.isMemo) {
+    // [ID 4.9] 폴더 메모 전용 헤더 -> 형광펜·굵게·접기·잠금 배지 지원, 폴더 진입 버튼 생략
+    const header = document.createElement("div");
+    header.className = `wfb-card-header is-memo-header${isHeaderFocused ? " is-focused" : ""}`;
+    header.dataset.cardPath = card.path;
+    header.addEventListener("click", () => {
+      cb.onFocusCardItem(tab.id, card.path, null);
+      cb.onToggleCardCollapse(cardStateKey);
+    });
+
+    header.appendChild(createIcon(isCollapsed ? "chevron-right" : "chevron-down", 13, "wfb-chevron"));
+    header.appendChild(createIcon("file-text", 14, "wfb-card-memo-icon"));
+
+    const titleWrap = document.createElement("span");
+    titleWrap.className = "wfb-card-title is-memo-title";
+    titleWrap.title = `${card.path}\n(클릭: 접기/펼치기 · 본문 클릭 또는 Enter: 편집)`;
+
+    const titleText = document.createElement("span");
+    titleText.className = `wfb-name-text${cardHl ? ` hl-${cardHl}` : ""}${cardBold ? " is-bold" : ""}`;
+    titleText.textContent = card.name;
+    titleWrap.appendChild(titleText);
+    header.appendChild(titleWrap);
+
+    if (sizeCfg.locked) {
+      const lockBadge = createIcon("lock", 11, "wfb-card-lock-badge");
+      lockBadge.title = "높이 강제 고정 활성 (L 키로 토글)";
+      header.appendChild(lockBadge);
+    }
+
+    const statusBadge = document.createElement("span");
+    statusBadge.className = `wfb-card-count wfb-memo-status${isMemoEditing ? " is-editing" : ""}`;
+    if (isMemoEditing && state.memoEditor) {
+      const statusMap: Record<typeof state.memoEditor.status, string> = {
+        editing: "편집 중",
+        saving: "저장 중",
+        saved: "저장됨",
+        error: "저장 실패",
+      };
+      statusBadge.textContent = statusMap[state.memoEditor.status];
+    } else if (card.memoReadOnlyReason === "cloud-placeholder") {
+      statusBadge.textContent = "클라우드";
+    } else if (card.memoReadOnlyReason === "too-large") {
+      statusBadge.textContent = "대용량";
+    } else {
+      statusBadge.textContent = card.totalCount > 0 ? `${card.totalCount}줄` : "비어 있음";
+    }
+    header.appendChild(statusBadge);
 
     section.appendChild(header);
   } else {
@@ -1193,8 +1275,12 @@ function renderCard(
 
   if (!isCollapsed) {
     const body = document.createElement("div");
-    body.className = "wfb-card-body";
-    populateCardBody(body, flatRows, offset, limit, sizeCfg, card.path, tab, state, cb);
+    body.className = card.isMemo ? "wfb-card-body wfb-memo-body-wrap" : "wfb-card-body";
+    if (card.isMemo) {
+      populateMemoBody(body, section, card, limit, paneHeight, sizeCfg, tab, state, cb);
+    } else {
+      populateCardBody(body, flatRows, offset, limit, sizeCfg, card.path, tab, state, cb);
+    }
 
     section.appendChild(body);
     section.appendChild(
@@ -1203,6 +1289,198 @@ function renderCard(
   }
 
   return section;
+}
+
+// [ID 4.9] 폴더 메모 카드 본문 렌더러 (보기 모드 <-> 제자리 textarea 편집 모드 + 프리셋/고정 높이 매핑)
+function populateMemoBody(
+  bodyEl: HTMLElement,
+  cardEl: HTMLElement,
+  card: FolderCard,
+  limit: number,
+  paneHeight: number,
+  sizeCfg: CardSizeConfig,
+  tab: TabState,
+  state: AppState,
+  cb: FlowBoardCallbacks,
+): void {
+  bodyEl.textContent = "";
+  cardEl.dataset.hasMore = "false";
+
+  if (card.memoReadOnlyReason) {
+    const notice = document.createElement("div");
+    notice.className = "wfb-memo-readonly";
+    const msg = document.createElement("div");
+    msg.className = "wfb-memo-readonly-msg";
+    msg.textContent =
+      card.memoReadOnlyReason === "cloud-placeholder"
+        ? "클라우드 온라인 전용 파일이라 자동 읽기를 건너뛰었습니다."
+        : "256KB를 초과하는 대용량 메모는 기본 앱에서 열어 주세요.";
+    notice.appendChild(msg);
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "wfb-memo-open-btn";
+    openBtn.textContent = "메모장으로 열기";
+    openBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      cb.onOpenFile({
+        name: "folder_memo.txt",
+        path: card.path,
+        isDir: false,
+        extension: "txt",
+        size: 0,
+        modifiedMs: 0,
+        createdMs: 0,
+        isCloudPlaceholder: card.memoReadOnlyReason === "cloud-placeholder",
+      });
+    });
+    notice.appendChild(openBtn);
+    bodyEl.appendChild(notice);
+    return;
+  }
+
+  const isEditing = Boolean(
+    state.memoEditor &&
+      state.memoEditor.tabId === tab.id &&
+      state.memoEditor.filePath === card.path,
+  );
+  const text = isEditing ? state.memoEditor!.draft : (card.memoContent ?? "");
+  const metrics = computeFlowColumnMetrics(paneHeight);
+  const maxSingleColH = metrics.fullColRows * ROW_HEIGHT_PX;
+  const targetHeightPx = Number.isFinite(limit) ? limit * ROW_HEIGHT_PX : null;
+
+  if (isEditing) {
+    const textarea = document.createElement("textarea");
+    textarea.className = "wfb-memo-editor";
+    textarea.spellcheck = false;
+    textarea.placeholder = "이 폴더에 남겨둘 메모를 입력하세요... (Esc 또는 밖 클릭 시 저장)";
+    textarea.value = text;
+
+    // [ID 4.9] textarea는 브라우저 구조상 다단 분할 불가 -> 편집 중 높이를 최대 1열 높이로 캡핑해 레이아웃 깨짐 차단
+    const computeEditorHeight = (val: string): number => {
+      if (targetHeightPx !== null) {
+        return Math.min(maxSingleColH, Math.max(ROW_HEIGHT_PX * 2, targetHeightPx));
+      }
+      const lineCnt = Math.max(4, val.split("\n").length + 1);
+      return Math.min(maxSingleColH, Math.max(ROW_HEIGHT_PX * 4, lineCnt * 20 + 14));
+    };
+    textarea.style.height = `${computeEditorHeight(text)}px`;
+
+    let settled = false;
+    const finishEdit = () => {
+      if (settled) return;
+      settled = true;
+      cb.onCommitEditMemo(tab.id, card, textarea.value);
+    };
+
+    textarea.addEventListener("input", () => {
+      cb.onMemoDraftChange(tab.id, card, textarea.value);
+      if (targetHeightPx === null) {
+        textarea.style.height = `${computeEditorHeight(textarea.value)}px`;
+      }
+    });
+
+    textarea.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.code === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return;
+        finishEdit();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.code === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        finishEdit();
+        return;
+      }
+      if (e.code === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        textarea.setRangeText("  ", start, end, "end");
+        cb.onMemoDraftChange(tab.id, card, textarea.value);
+      }
+    });
+
+    textarea.addEventListener("blur", finishEdit);
+    textarea.addEventListener("click", (e) => e.stopPropagation());
+    textarea.addEventListener("mousedown", (e) => e.stopPropagation());
+    textarea.addEventListener("pointerdown", (e) => e.stopPropagation());
+
+    bodyEl.appendChild(textarea);
+
+    requestAnimationFrame(() => {
+      if (document.activeElement !== textarea) {
+        textarea.focus();
+        const len = textarea.value.length;
+        textarea.setSelectionRange(len, len);
+      }
+    });
+    return;
+  }
+
+  // 보기 모드: ∞ 프리셋은 줄 단위 블록으로 렌더해 CSS multi-column 다단 이어짐(break-inside: auto) 지원
+  const handleEnterEditClick = (e: MouseEvent) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const selText = window.getSelection()?.toString() ?? "";
+    if (selText.length > 0) return;
+    e.stopPropagation();
+    cb.onFocusCardItem(tab.id, card.path, null);
+    cb.onStartEditMemo(tab.id, card);
+  };
+
+  if (targetHeightPx === null) {
+    const flowText = document.createElement("div");
+    flowText.className = "wfb-memo-flow-lines";
+    flowText.addEventListener("click", handleEnterEditClick);
+
+    if (!text) {
+      const ph = document.createElement("div");
+      ph.className = "wfb-memo-placeholder";
+      ph.textContent = "클릭하여 폴더 메모 작성...";
+      flowText.appendChild(ph);
+    } else {
+      for (const line of text.split("\n")) {
+        const lineEl = document.createElement("div");
+        lineEl.className = "wfb-memo-line";
+        lineEl.textContent = line.length > 0 ? line : "\u00A0";
+        flowText.appendChild(lineEl);
+      }
+    }
+    bodyEl.appendChild(flowText);
+    return;
+  }
+
+  // 고정/상한 프리셋(1/3 · 1/2 · 1열 · 수동 비율): 높이 정렬 + 넘칠 때 내부 스크롤 & 푸터 ··· 인디케이터
+  const viewer = document.createElement("div");
+  viewer.className = "wfb-memo-viewer";
+  const clampedH = Math.min(maxSingleColH, Math.max(ROW_HEIGHT_PX * 2, targetHeightPx));
+  if (sizeCfg.locked) {
+    viewer.style.height = `${clampedH}px`;
+  } else {
+    viewer.style.maxHeight = `${clampedH}px`;
+  }
+  viewer.addEventListener("click", handleEnterEditClick);
+
+  if (!text) {
+    const ph = document.createElement("div");
+    ph.className = "wfb-memo-placeholder";
+    ph.textContent = "클릭하여 폴더 메모 작성...";
+    viewer.appendChild(ph);
+  } else {
+    viewer.textContent = text;
+  }
+
+  bodyEl.appendChild(viewer);
+
+  requestAnimationFrame(() => {
+    if (viewer.isConnected) {
+      cardEl.dataset.hasMore = viewer.scrollHeight > viewer.clientHeight + 2 ? "true" : "false";
+    }
+  });
 }
 
 function populateCardBody(
@@ -1330,27 +1608,29 @@ function renderCardFooter(
   const rightGroup = document.createElement("div");
   rightGroup.className = "wfb-footer-right";
 
-  const hasSortOverride = state.folderSortModes.has(card.path);
-  const effectiveSort = resolveFolderSortMode(state, card.path);
-  const sortLabel = effectiveSort === "modified" ? "최근 수정순" : "이름순";
+  if (!card.isMemo) {
+    const hasSortOverride = state.folderSortModes.has(card.path);
+    const effectiveSort = resolveFolderSortMode(state, card.path);
+    const sortLabel = effectiveSort === "modified" ? "최근 수정순" : "이름순";
 
-  const sortBtn = document.createElement("button");
-  sortBtn.type = "button";
-  sortBtn.className = `wfb-preset-btn wfb-card-sort-btn${hasSortOverride ? " is-active" : ""}`;
-  sortBtn.appendChild(createIcon(effectiveSort === "modified" ? "clock" : "arrow-down-az", 12));
-  sortBtn.title = hasSortOverride
-    ? `이 폴더 개별 정렬: ${sortLabel} (클릭 전환 · 우클릭/Shift+클릭 기본값 복귀)`
-    : `정렬: ${sortLabel} (전역 기본값 · 클릭해 이 폴더만 개별 지정)`;
-  sortBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    cb.onToggleCardSortMode(card.path, e.shiftKey);
-  });
-  sortBtn.addEventListener("contextmenu", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    cb.onToggleCardSortMode(card.path, true);
-  });
-  rightGroup.appendChild(sortBtn);
+    const sortBtn = document.createElement("button");
+    sortBtn.type = "button";
+    sortBtn.className = `wfb-preset-btn wfb-card-sort-btn${hasSortOverride ? " is-active" : ""}`;
+    sortBtn.appendChild(createIcon(effectiveSort === "modified" ? "clock" : "arrow-down-az", 12));
+    sortBtn.title = hasSortOverride
+      ? `이 폴더 개별 정렬: ${sortLabel} (클릭 전환 · 우클릭/Shift+클릭 기본값 복귀)`
+      : `정렬: ${sortLabel} (전역 기본값 · 클릭해 이 폴더만 개별 지정)`;
+    sortBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      cb.onToggleCardSortMode(card.path, e.shiftKey);
+    });
+    sortBtn.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      cb.onToggleCardSortMode(card.path, true);
+    });
+    rightGroup.appendChild(sortBtn);
+  }
 
   const dragHandle = document.createElement("button");
   dragHandle.type = "button";
@@ -1410,7 +1690,11 @@ function renderCardFooter(
         rows: currentRows,
         locked: true,
       };
-      populateCardBody(bodyEl, flatRows, offset, currentRows, liveCfg, card.path, tab, state, cb);
+      if (card.isMemo) {
+        populateMemoBody(bodyEl, cardEl, card, currentRows, liveContainerHeight, liveCfg, tab, state, cb);
+      } else {
+        populateCardBody(bodyEl, flatRows, offset, currentRows, liveCfg, card.path, tab, state, cb);
+      }
       const livePad = computeMultiColFooterPadPx(currentRows, metrics);
       footer.style.marginTop = livePad > 0 ? `${2 + livePad}px` : "";
       renderDragLabel(`${formatColRatio(currentRatio)}(${currentRows})`);

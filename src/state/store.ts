@@ -20,24 +20,51 @@ export const MIN_FLOW_COLS = 1;
 export const FLOW_SPLIT_MIN_COL_WIDTH = 160;
 export const DEFAULT_GLOBAL_HOTKEY = "Alt+Space";
 export const ROW_HEIGHT_PX = 25;
-// [ID 6.1.1] 직속 파일 카드 자유 순서 배치용 가상 키 & 카드 상태 분리 접두사
-// -> 부모 탭의 일반 폴더 카드(path)와 자식 탭의 직속 파일 카드(isRootFiles, 동일 path) 간 접힘·크기 키 충돌 방지
+// [ID 6.1.1 / 4.9] 직속 파일 카드 & 폴더 메모 카드 자유 순서 배치용 가상 키 & 상태 분리 접두사
+// -> 부모 탭의 일반 폴더 카드·직속 파일 행(folder_memo.txt)과 접힘·크기·형광펜·굵게 키 충돌 방지
 export const ROOT_FILES_ORDER_KEY = "__ROOT_FILES__";
 export const ROOT_FILES_STATE_PREFIX = "__ROOT_FILES__::";
+export const MEMO_CARD_ORDER_KEY = "__FOLDER_MEMO__";
+export const MEMO_CARD_STATE_PREFIX = "__FOLDER_MEMO__::";
 
-export function getCardOrderKey(card: FolderCard): string {
+export function getCardOrderKey(card: Pick<FolderCard, "path" | "isRootFiles" | "isMemo">): string {
+  if (card.isMemo) return MEMO_CARD_ORDER_KEY;
   return card.isRootFiles ? ROOT_FILES_ORDER_KEY : card.path;
 }
 
-export function getCardStateKey(card: Pick<FolderCard, "path" | "isRootFiles">): string {
+export function getCardStateKey(card: Pick<FolderCard, "path" | "isRootFiles" | "isMemo">): string {
+  if (card.isMemo) return `${MEMO_CARD_STATE_PREFIX}${card.path}`;
   return card.isRootFiles ? `${ROOT_FILES_STATE_PREFIX}${card.path}` : card.path;
 }
 
-export function stripCardStateKeyPrefix(key: string): { isRootKey: boolean; rawPath: string } {
+// [ID 4.9] 카드 제목 스타일(형광펜·굵게) 키 -> 메모 카드는 직속 파일 목록의 folder_memo.txt 행과 독립 적용
+export function getCardStyleKey(card: Pick<FolderCard, "path" | "isMemo">): string {
+  return card.isMemo ? `${MEMO_CARD_STATE_PREFIX}${card.path}` : card.path;
+}
+
+export function stripCardStateKeyPrefix(key: string): {
+  prefix: string;
+  isRootKey: boolean;
+  isMemoKey: boolean;
+  rawPath: string;
+} {
   if (key.startsWith(ROOT_FILES_STATE_PREFIX)) {
-    return { isRootKey: true, rawPath: key.slice(ROOT_FILES_STATE_PREFIX.length) };
+    return {
+      prefix: ROOT_FILES_STATE_PREFIX,
+      isRootKey: true,
+      isMemoKey: false,
+      rawPath: key.slice(ROOT_FILES_STATE_PREFIX.length),
+    };
   }
-  return { isRootKey: false, rawPath: key };
+  if (key.startsWith(MEMO_CARD_STATE_PREFIX)) {
+    return {
+      prefix: MEMO_CARD_STATE_PREFIX,
+      isRootKey: false,
+      isMemoKey: true,
+      rawPath: key.slice(MEMO_CARD_STATE_PREFIX.length),
+    };
+  }
+  return { prefix: "", isRootKey: false, isMemoKey: false, rawPath: key };
 }
 
 // [ID 6.2] 7색 파스텔 형광펜 팔레트 정의 (단축키 1~7 매핑)
@@ -82,6 +109,17 @@ export interface CarryState {
   targetCardPath: string;
   targetFolderPath: string;
   targetName: string;
+}
+
+// [ID 4.9] 폴더 메모 카드 인라인 편집 상태 -> watcher 리렌더 시 작성 중인 내용·커서 유실 방지
+export interface MemoEditorState {
+  tabId: string;
+  rootPath: string;
+  filePath: string;
+  draft: string;
+  savedContent: string;
+  dirty: boolean;
+  status: "editing" | "saving" | "saved" | "error";
 }
 
 // [ID 5.1] 앱 전역 UI 상태 저장소 (Vanilla TS 경량 단일 스토어)
@@ -158,6 +196,8 @@ export interface AppState {
   carry: CarryState | null;
   // [ID 6.5] 현재 인라인 이름 바꾸기 중인 경로
   renamingPath: string | null;
+  // [ID 4.9] 현재 인라인 편집 중인 폴더 메모 카드 상태
+  memoEditor: MemoEditorState | null;
 }
 
 let tabCounter = 1;
@@ -222,6 +262,7 @@ export function createInitialState(): AppState {
     clipboard: null,
     carry: null,
     renamingPath: null,
+    memoEditor: null,
   };
 }
 
@@ -238,25 +279,31 @@ export function getSecondaryTab(state: AppState): TabState | null {
 
 export function getCardSizeConfig(
   state: AppState,
-  cardOrKey: string | Pick<FolderCard, "path" | "isRootFiles">,
+  cardOrKey: string | Pick<FolderCard, "path" | "isRootFiles" | "isMemo">,
 ): CardSizeConfig {
   const key = typeof cardOrKey === "string" ? cardOrKey : getCardStateKey(cardOrKey);
   return state.cardSizes.get(key) ?? { preset: "m", locked: false };
 }
 
-// [ID 6.1 / 6.1.1] 루트별 저장된 자유 순서를 전체 카드(직속 카드 포함)에 적용
-// -> 직속 카드가 순서 목록에 명시되지 않았으면 기본 맨 앞(0번), 사용자가 이동했다면 지정 위치에 배치
+// [ID 6.1 / 6.1.1 / 4.9] 루트별 저장된 자유 순서를 전체 카드(직속 카드·폴더 메모 카드 포함)에 적용
+// -> 미지정 시 기본 순서는 [직속 파일(0번), 폴더 메모(1번), ...하위 폴더]로 유지해 0번 직속 카드 헤더 없음 규칙 보존
 export function getOrderedCards(state: AppState, rootPath: string, cards: FolderCard[]): FolderCard[] {
   const savedOrder = state.folderOrder.get(rootPath);
   if (!savedOrder || savedOrder.length === 0) {
     const rootCard = cards.find((c) => c.isRootFiles);
-    const folders = cards.filter((c) => !c.isRootFiles);
-    return rootCard ? [rootCard, ...folders] : folders;
+    const memoCard = cards.find((c) => c.isMemo);
+    const folders = cards.filter((c) => !c.isRootFiles && !c.isMemo);
+    const out: FolderCard[] = [];
+    if (rootCard) out.push(rootCard);
+    if (memoCard) out.push(memoCard);
+    out.push(...folders);
+    return out;
   }
 
   const rank = new Map<string, number>();
   savedOrder.forEach((key, idx) => rank.set(key, idx));
   const hasRootInOrder = rank.has(ROOT_FILES_ORDER_KEY);
+  const hasMemoInOrder = rank.has(MEMO_CARD_ORDER_KEY);
 
   const copy = [...cards];
   copy.sort((a, b) => {
@@ -269,6 +316,10 @@ export function getOrderedCards(state: AppState, rootPath: string, cards: Folder
     if (!hasRootInOrder) {
       if (a.isRootFiles) return -1;
       if (b.isRootFiles) return 1;
+    }
+    if (!hasMemoInOrder) {
+      if (a.isMemo) return -1;
+      if (b.isMemo) return 1;
     }
     if (ra !== undefined) return -1;
     if (rb !== undefined) return 1;

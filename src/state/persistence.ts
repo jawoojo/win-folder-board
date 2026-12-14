@@ -9,6 +9,8 @@ import {
   DEFAULT_COLUMN_WIDTH,
   DEFAULT_FLOW_COLS,
   MAX_COLUMN_WIDTH,
+  MEMO_CARD_ORDER_KEY,
+  MEMO_CARD_STATE_PREFIX,
   MIN_COLUMN_WIDTH,
   MIN_FLOW_COLS,
   ROOT_FILES_ORDER_KEY,
@@ -256,23 +258,23 @@ export function remapMetadataPaths(state: AppState, remaps: PathRemap[]): void {
     return p;
   };
 
+  const rewriteStateKey = (k: string): string => {
+    const { prefix, rawPath } = stripCardStateKeyPrefix(k);
+    const nextPath = rewritePath(rawPath);
+    return prefix ? `${prefix}${nextPath}` : nextPath;
+  };
+
   const nextHighlights = new Map<string, HighlightColor>();
   for (const [k, v] of state.highlights.entries()) {
-    nextHighlights.set(rewritePath(k), v);
+    nextHighlights.set(rewriteStateKey(k), v);
   }
   state.highlights = nextHighlights;
 
   const nextBold = new Set<string>();
   for (const k of state.boldItems) {
-    nextBold.add(rewritePath(k));
+    nextBold.add(rewriteStateKey(k));
   }
   state.boldItems = nextBold;
-
-  const rewriteStateKey = (k: string): string => {
-    const { isRootKey, rawPath } = stripCardStateKeyPrefix(k);
-    const nextPath = rewritePath(rawPath);
-    return isRootKey ? `${ROOT_FILES_STATE_PREFIX}${nextPath}` : nextPath;
-  };
 
   const nextCardSizes = new Map<string, CardSizeConfig>();
   for (const [k, v] of state.cardSizes.entries()) {
@@ -342,8 +344,8 @@ export async function runOrphanGcIfDue(state: AppState): Promise<number> {
   for (const p of state.folderSortModes.keys()) tracked.add(p);
   for (const k of state.collapsedCards) tracked.add(stripCardStateKeyPrefix(k).rawPath);
   for (const p of state.persistedExpandedSubfolders) tracked.add(p);
-  for (const p of state.highlights.keys()) tracked.add(p);
-  for (const p of state.boldItems) tracked.add(p);
+  for (const k of state.highlights.keys()) tracked.add(stripCardStateKeyPrefix(k).rawPath);
+  for (const k of state.boldItems) tracked.add(stripCardStateKeyPrefix(k).rawPath);
   for (const [parent, items] of state.pinnedItems.entries()) {
     tracked.add(parent);
     for (const item of items) tracked.add(item);
@@ -351,8 +353,8 @@ export async function runOrphanGcIfDue(state: AppState): Promise<number> {
   for (const [root, list] of state.folderOrder.entries()) {
     tracked.add(root);
     for (const folder of list) {
-      // [ID 6.1.1 / 7.2] 직속 파일 카드 가상 키는 디스크 경로가 아니므로 GC 검사 대상에서 보호 제외
-      if (folder !== ROOT_FILES_ORDER_KEY) tracked.add(folder);
+      // [ID 6.1.1 / 4.9 / 7.2] 직속 파일·폴더 메모 가상 키는 디스크 경로가 아니므로 GC 검사 대상에서 보호 제외
+      if (folder !== ROOT_FILES_ORDER_KEY && folder !== MEMO_CARD_ORDER_KEY) tracked.add(folder);
     }
   }
 
@@ -383,13 +385,17 @@ export async function runOrphanGcIfDue(state: AppState): Promise<number> {
   for (const p of expired) {
     state.cardSizes.delete(p);
     state.cardSizes.delete(`${ROOT_FILES_STATE_PREFIX}${p}`);
+    state.cardSizes.delete(`${MEMO_CARD_STATE_PREFIX}${p}`);
     state.folderSortModes.delete(p);
     state.collapsedCards.delete(p);
     state.collapsedCards.delete(`${ROOT_FILES_STATE_PREFIX}${p}`);
+    state.collapsedCards.delete(`${MEMO_CARD_STATE_PREFIX}${p}`);
     state.persistedExpandedSubfolders.delete(p);
     state.expandedSubfolders.delete(p);
     state.highlights.delete(p);
+    state.highlights.delete(`${MEMO_CARD_STATE_PREFIX}${p}`);
     state.boldItems.delete(p);
+    state.boldItems.delete(`${MEMO_CARD_STATE_PREFIX}${p}`);
     state.pinnedItems.delete(p);
     state.folderOrder.delete(p);
     state.missingSince.delete(p);

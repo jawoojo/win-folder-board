@@ -14,6 +14,9 @@ export interface FolderCard {
   name: string;
   path: string;
   isRootFiles: boolean;
+  isMemo?: boolean;
+  memoContent?: string;
+  memoReadOnlyReason?: "too-large" | "cloud-placeholder" | null;
   items: FsEntry[];
   totalCount: number;
 }

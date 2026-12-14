@@ -237,10 +237,10 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     true,
   );
 
-  // [ID 6.7] 입력창 외 영역에서 Shift+클릭·드래그 시 네이티브 텍스트 선택 이중 차단
+  // [ID 6.7 / 4.9] 입력창·폴더 메모 본문 외 영역에서 Shift+클릭·드래그 시 네이티브 텍스트 선택 이중 차단
   window.addEventListener("selectstart", (e) => {
     const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.closest(".wfb-memo-body-wrap"))) return;
     e.preventDefault();
   });
 
@@ -393,7 +393,8 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     // source.kind === "file"
     const rowEl = hit.closest<HTMLElement>(".wfb-row[data-item-path]");
     const cardEl = hit.closest<HTMLElement>(".wfb-card[data-card-path]");
-    if (!cardEl) {
+    // [ID 4.9] 폴더 메모 카드는 실제 폴더가 아니므로 파일 드롭 타겟에서 제외 (카드 순서 드래그는 위 card 분기에서 허용)
+    if (!cardEl || cardEl.dataset.isMemo === "1") {
       clearSpring();
       return;
     }
@@ -470,7 +471,9 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (!target) return;
-    if (target.closest("input, textarea, button, .wfb-col-resizer, .wfb-card-footer")) {
+    if (
+      target.closest("input, textarea, button, .wfb-col-resizer, .wfb-card-footer, .wfb-memo-body-wrap")
+    ) {
       return;
     }
 

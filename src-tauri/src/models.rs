@@ -16,14 +16,20 @@ pub struct FsEntry {
     pub is_cloud_placeholder: bool,
 }
 
-// [ID 3.2] Flow 카드 단위 섹션 데이터
-// -> 루트 직속 파일 카드(is_root_files=true)와 1단계 하위 폴더 카드를 동일 스키마로 렌더링
+// [ID 3.2 / 4.9] Flow 카드 단위 섹션 데이터
+// -> 루트 직속 파일 카드(is_root_files=true), 1단계 하위 폴더 카드, 폴더 메모 카드(is_memo=true)를 동일 스키마로 렌더링
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderCard {
     pub name: String,
     pub path: String,
     pub is_root_files: bool,
+    #[serde(default)]
+    pub is_memo: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memo_content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memo_read_only_reason: Option<String>,
     pub items: Vec<FsEntry>,
     pub total_count: usize,
 }
