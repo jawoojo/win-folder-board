@@ -34,6 +34,7 @@ export interface KeyboardActions {
   onToggleShortcutModal: () => void;
   onToggleSettingsModal: () => void;
   onRangeSelect: (tabId: string, cardPath: string, anchorPath: string, focusPath: string) => void;
+  onRangeSelectFolderCards: (tabId: string, anchorCardPath: string, focusCardPath: string) => void;
   onSelectAllInCard: (tabId: string, cardPath: string) => void;
   onClearTransientStates: () => boolean;
   onHideWindow: () => void;
@@ -223,13 +224,15 @@ function setFocus(state: AppState, tab: TabState, target: FocusTarget, actions: 
   tab.focusedCardPath = target.cardPath;
   tab.focusedItemPath = target.itemPath;
   // [ID 6.6] 일반 포커스 이동 시 이전 Shift 다중 선택과 앵커를 즉시 초기화 -> 다음 Shift 선택이 새 위치부터 시작되게 보장
-  state.selectionAnchorPath = target.itemPath;
+  state.selectionAnchorPath = target.itemPath ?? target.cardPath;
   if (state.selectedPaths.size > 0) {
     state.selectedPaths.clear();
     const pane = getActivePaneEl(actions.boardPanesEl, tab.id);
-    pane?.querySelectorAll<HTMLElement>(".wfb-row.is-selected").forEach((el) => {
-      el.classList.remove("is-selected");
-    });
+    pane
+      ?.querySelectorAll<HTMLElement>(".wfb-row.is-selected, .wfb-card.is-selected, .wfb-card-header.is-selected")
+      .forEach((el) => {
+        el.classList.remove("is-selected");
+      });
   }
   state.inspectedEntry = findEntryByPath(state, tab, target.itemPath);
   applyFocusDom(actions.boardPanesEl, tab);
@@ -498,8 +501,8 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 6.1 / 6.1.1] Shift + ←/→ -> 포커스된 카드(직속 파일 카드 포함) 순서 1칸 좌/우 이동
-    if (!mod && !e.altKey && e.shiftKey && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+    // [ID 6.1 / 6.1.1 / 6.6] Ctrl/⌘ + Shift + ←/→ -> 포커스된 카드(직속·메모 카드 포함) 순서 1칸 좌/우 이동
+    if (mod && !e.altKey && e.shiftKey && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
       if (tab.focusedCardPath) {
         const cardEl = pane.querySelector<HTMLElement>(
           `.wfb-card[data-card-path="${CSS.escape(tab.focusedCardPath)}"]`,
@@ -517,10 +520,89 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       return;
     }
 
-    // [ID 6.6 / 4.10] Shift + ↑/↓ -> 카드(또는 자세히 보기 목록) 내 범위 다중 선택 확장/축소
-    if (!mod && !e.altKey && e.shiftKey && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
+    // [ID 6.6 / 4.10] Shift + ↑/↓/←/→ -> 1단계 폴더 카드 4방향 다중 선택 · 카드/자세히 보기 파일 범위 다중 선택
+    if (
+      !mod &&
+      !e.altKey &&
+      e.shiftKey &&
+      (e.code === "ArrowUp" ||
+        e.code === "ArrowDown" ||
+        e.code === "ArrowLeft" ||
+        e.code === "ArrowRight")
+    ) {
       if (!tab.snapshot) return;
       const isDetailPane = pane.dataset.viewMode === "detail";
+      const isHoriz = e.code === "ArrowLeft" || e.code === "ArrowRight";
+
+      // 1) 보드 뷰에서 폴더 카드 헤더 포커스 상태 -> 실제 폴더 카드들 사이를 4방향으로 범위 다중 선택
+      if (!isDetailPane && tab.focusedItemPath === null && tab.focusedCardPath) {
+        const realFolders = getOrderedCards(state, tab.rootPath, tab.snapshot.cards).filter(
+          (c) => !c.isRootFiles && !c.isMemo,
+        );
+        const folderPaths = realFolders.map((c) => c.path);
+        const curIdx = folderPaths.indexOf(tab.focusedCardPath);
+        if (curIdx === -1) return;
+
+        let nextPath: string | null = null;
+        if (isHoriz) {
+          // 시각적 인접 열에서 가장 가까운 실제 폴더 카드 헤더 탐색
+          const headerNodes = Array.from(
+            pane.querySelectorAll<HTMLElement>('.wfb-card-header[data-is-real-folder="1"]'),
+          );
+          const cols: Array<{ left: number; items: Array<{ path: string; centerY: number }> }> = [];
+          for (const h of headerNodes) {
+            const p = h.dataset.cardPath ?? "";
+            if (!p) continue;
+            const r = h.getBoundingClientRect();
+            if (r.width === 0 && r.height === 0) continue;
+            let col = cols.find((c) => Math.abs(c.left - r.left) < 40);
+            if (!col) {
+              col = { left: r.left, items: [] };
+              cols.push(col);
+            }
+            col.items.push({ path: p, centerY: r.top + r.height / 2 });
+          }
+          cols.sort((a, b) => a.left - b.left);
+          const colIdx = cols.findIndex((c) => c.items.some((it) => it.path === tab.focusedCardPath));
+          const targetColIdx = e.code === "ArrowRight" ? colIdx + 1 : colIdx - 1;
+          if (colIdx !== -1 && targetColIdx >= 0 && targetColIdx < cols.length) {
+            const curCenterY = getFocusedElementCenterY(pane);
+            let best = cols[targetColIdx].items[0];
+            let bestDist = Number.POSITIVE_INFINITY;
+            for (const cand of cols[targetColIdx].items) {
+              const d = Math.abs(cand.centerY - curCenterY);
+              if (d < bestDist) {
+                bestDist = d;
+                best = cand;
+              }
+            }
+            nextPath = best.path;
+          } else {
+            const step = e.code === "ArrowRight" ? 1 : -1;
+            const clamped = Math.max(0, Math.min(folderPaths.length - 1, curIdx + step));
+            nextPath = folderPaths[clamped];
+          }
+        } else {
+          const step = e.code === "ArrowDown" ? 1 : -1;
+          const clamped = Math.max(0, Math.min(folderPaths.length - 1, curIdx + step));
+          nextPath = folderPaths[clamped];
+        }
+
+        if (!nextPath) return;
+        e.preventDefault();
+        const anchorPath =
+          state.selectedPaths.size > 0 &&
+          state.selectionAnchorPath &&
+          folderPaths.includes(state.selectionAnchorPath)
+            ? state.selectionAnchorPath
+            : folderPaths[curIdx];
+        actions.onRangeSelectFolderCards(tab.id, anchorPath, nextPath);
+        return;
+      }
+
+      // 2) 행 포커스(보드 내 파일·자세히 보기) -> ↑/↓ 범위 다중 선택
+      if (isHoriz) return;
+
       let orderedPaths: string[] = [];
       let targetCardPath = tab.focusedCardPath ?? tab.rootPath;
 
@@ -542,7 +624,6 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       const safeCur = curIdx === -1 ? 0 : curIdx;
       const step = e.code === "ArrowDown" ? 1 : -1;
       const nextIdx = Math.max(0, Math.min(orderedPaths.length - 1, safeCur + step));
-      // [ID 6.6] 다중 선택이 비어 있으면 현재 포커스 항목을 새 앵커로 사용 (이전 카드/이전 선택 잔류 방지)
       const anchorPath =
         state.selectedPaths.size > 0 && state.selectionAnchorPath
           ? state.selectionAnchorPath
@@ -638,7 +719,7 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
     }
 
     // [ID 5.2] Ctrl/⌘ + ←/→ -> 첫 번째 / 마지막 카드로 즉시 점프
-    if (mod && !e.altKey && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+    if (mod && !e.altKey && !e.shiftKey && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
       e.preventDefault();
       const targetCard = e.code === "ArrowLeft" ? cards[0] : cards[cards.length - 1];
       setFocus(state, tab, focusCardFirstMeaningfulTarget(targetCard), actions);

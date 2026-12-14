@@ -1864,6 +1864,24 @@ body.is-row-resizing {
   box-shadow: inset 0 0 0 1px var(--border-focus-row);
 }
 
+/* [ID 6.6] 1단계 폴더 카드 다중 선택 · 잘라내기 시각 표시 */
+.wfb-card-header.is-selected {
+  background: rgba(75, 123, 184, 0.14);
+}
+
+.wfb-card-header.is-selected.is-focused {
+  background: rgba(75, 123, 184, 0.19);
+  box-shadow: inset 0 0 0 1px var(--border-focus-row);
+}
+
+.wfb-card.is-selected {
+  border-color: rgba(75, 123, 184, 0.34);
+}
+
+.wfb-card.is-cut {
+  opacity: 0.45;
+}
+
 .wfb-row.is-cut {
   opacity: 0.45;
 }

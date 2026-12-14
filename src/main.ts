@@ -136,10 +136,25 @@ function getParentDir(p: string): string {
 }
 
 // [ID 6.6] 현재 작업 대상 경로 목록 추출 (다중 선택 중이면 선택 전체, 아니면 단일 포커스 대상)
+// [ID 6.6] 부모 폴더와 그 하위 항목이 함께 다중 선택된 경우 하위 경로를 자동 중복 제거 -> 이동·삭제 충돌 차단
+function dedupeNestedPaths(paths: string[]): string[] {
+  if (paths.length <= 1) return paths;
+  const normalized = paths.map((raw) => ({ raw, norm: normalizePathKey(raw) }));
+  normalized.sort((a, b) => a.norm.length - b.norm.length);
+  const kept: Array<{ raw: string; norm: string }> = [];
+  for (const item of normalized) {
+    const covered = kept.some(
+      (parent) => item.norm === parent.norm || item.norm.startsWith(`${parent.norm}/`),
+    );
+    if (!covered) kept.push(item);
+  }
+  return kept.map((k) => k.raw);
+}
+
 function resolveActionPaths(fallbackPath: string | null): string[] {
   if (state.selectedPaths.size > 0) {
     if (!fallbackPath || state.selectedPaths.has(fallbackPath)) {
-      return Array.from(state.selectedPaths);
+      return dedupeNestedPaths(Array.from(state.selectedPaths));
     }
   }
   return fallbackPath ? [fallbackPath] : [];
@@ -689,9 +704,10 @@ function remapTabsAndFavoritesPaths(remaps: Array<{ oldPath: string; newPath: st
 
 // [ID 6.5] 파일·폴더 안전 일괄 이동 + 경로 자동 추적 + 통합 Ctrl+Z 역이동 지원
 async function performMoveItems(paths: string[], destDir: string): Promise<void> {
-  if (paths.length === 0 || !destDir) return;
+  const safePaths = dedupeNestedPaths(paths);
+  if (safePaths.length === 0 || !destDir) return;
   try {
-    const remaps = await moveEntries(paths, destDir);
+    const remaps = await moveEntries(safePaths, destDir);
     if (remaps.length === 0) return;
 
     const revertMoves = remaps
@@ -767,9 +783,10 @@ function promptNewFolderIn(parentDir: string): void {
 }
 
 async function performTrashPaths(paths: string[]): Promise<void> {
-  if (paths.length === 0) return;
+  const safePaths = dedupeNestedPaths(paths);
+  if (safePaths.length === 0) return;
   try {
-    const count = await trashEntries(paths);
+    const count = await trashEntries(safePaths);
     if (count > 0) {
       state.selectedPaths.clear();
       state.selectionAnchorPath = null;
@@ -1525,25 +1542,44 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
 
     if (isRealFolderCard && target.card) {
       const card = target.card;
+      const cardActionPaths = resolveActionPaths(card.path);
+      const isMultiCard = cardActionPaths.length > 1;
       const curSort = resolveFolderSortMode(state, card.path);
       items.push({ separator: true });
       items.push({
-        label: curSort === "modified" ? "이 폴더 정렬: 이름순으로 변경" : "이 폴더 정렬: 최근 수정순으로 변경",
-        icon: curSort === "modified" ? "arrow-down-az" : "clock",
-        onSelect: () => toggleCardSortMode(card.path, false),
+        label: isMultiCard ? `복사 (${cardActionPaths.length}개)` : "복사",
+        shortcut: "Ctrl+C",
+        icon: "copy",
+        onSelect: () => performCopyOrCut("copy", cardActionPaths),
       });
+      items.push({
+        label: isMultiCard ? `잘라내기 (${cardActionPaths.length}개)` : "잘라내기",
+        shortcut: "Ctrl+X",
+        icon: "scissors",
+        onSelect: () => performCopyOrCut("cut", cardActionPaths),
+      });
+      if (!isMultiCard) {
+        items.push({ separator: true });
+        items.push({
+          label: curSort === "modified" ? "이 폴더 정렬: 이름순으로 변경" : "이 폴더 정렬: 최근 수정순으로 변경",
+          icon: curSort === "modified" ? "arrow-down-az" : "clock",
+          onSelect: () => toggleCardSortMode(card.path, false),
+        });
+      }
       items.push({ separator: true });
+      if (!isMultiCard) {
+        items.push({
+          label: "이름 바꾸기",
+          shortcut: "F2",
+          icon: "pencil",
+          onSelect: () => {
+            state.renamingPath = card.path;
+            renderAll();
+          },
+        });
+      }
       items.push({
-        label: "이름 바꾸기",
-        shortcut: "F2",
-        icon: "pencil",
-        onSelect: () => {
-          state.renamingPath = card.path;
-          renderAll();
-        },
-      });
-      items.push({
-        label: "형광펜",
+        label: isMultiCard ? `형광펜 (${cardActionPaths.length}개)` : "형광펜",
         shortcut: "=",
         icon: "highlighter",
         onSelect: () => {
@@ -1559,18 +1595,22 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
         },
       });
       items.push({
-        label: state.boldItems.has(card.path) ? "굵게 해제" : "굵게",
+        label: isMultiCard
+          ? `굵게 (${cardActionPaths.length}개)`
+          : state.boldItems.has(card.path)
+            ? "굵게 해제"
+            : "굵게",
         shortcut: "Ctrl+B",
         icon: "bold",
-        onSelect: () => toggleBold([card.path]),
+        onSelect: () => toggleBold(cardActionPaths),
       });
       items.push({ separator: true });
       items.push({
-        label: "삭제",
+        label: isMultiCard ? `삭제 (${cardActionPaths.length}개)` : "삭제",
         shortcut: "Del",
         icon: "trash-2",
         danger: true,
-        onSelect: () => void performTrashPaths([card.path]),
+        onSelect: () => void performTrashPaths(cardActionPaths),
       });
     }
 
@@ -1578,12 +1618,15 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
       items.push({ separator: true });
       if (isRealFolderCard && target.card) {
         const card = target.card;
-        const fav = isFavoriteFolder(card.path);
-        items.push({
-          label: fav ? "즐겨찾기에서 제거" : "즐겨찾기에 추가",
-          icon: "star",
-          onSelect: () => toggleFavoriteFolder(card.path, card.name),
-        });
+        const cardActionPaths = resolveActionPaths(card.path);
+        if (cardActionPaths.length === 1) {
+          const fav = isFavoriteFolder(card.path);
+          items.push({
+            label: fav ? "즐겨찾기에서 제거" : "즐겨찾기에 추가",
+            icon: "star",
+            onSelect: () => toggleFavoriteFolder(card.path, card.name),
+          });
+        }
       }
       items.push({
         label: "탐색기에서 보기",
@@ -1591,10 +1634,10 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
         onSelect: () => void revealItem(destDir),
       });
       if (isRealFolderCard && target.card) {
-        const cardPath = target.card.path;
+        const cardActionPaths = resolveActionPaths(target.card.path);
         items.push({
           label: "Windows 원본 메뉴 더보기 ▸",
-          onSelect: () => void openWindowsShellContextMenu([cardPath], false),
+          onSelect: () => void openWindowsShellContextMenu(cardActionPaths, false),
         });
       }
     }
@@ -2235,17 +2278,75 @@ function createBoardCallbacks(): FlowBoardCallbacks {
       tab.focusedCardPath = cardPath;
       tab.focusedItemPath = itemPath;
       // [ID 6.6] 카드 헤더 클릭 등 일반 포커스 변경 시 이전 Shift 앵커와 다중 선택 초기화
-      state.selectionAnchorPath = itemPath;
+      state.selectionAnchorPath = itemPath ?? cardPath;
       if (state.selectedPaths.size > 0) {
         state.selectedPaths.clear();
         boardPanesEl
-          .querySelectorAll<HTMLElement>(".wfb-row.is-selected")
+          .querySelectorAll<HTMLElement>(".wfb-row.is-selected, .wfb-card.is-selected, .wfb-card-header.is-selected")
           .forEach((el) => el.classList.remove("is-selected"));
         renderFloatingBar();
       }
-      state.inspectedEntry = findEntryByPath(state, tab, itemPath);
+      state.inspectedEntry = findEntryByPath(state, tab, itemPath ?? cardPath);
       applyFocusDom(boardPanesEl, tab, false);
       renderStatusBar(statusBarEl, state);
+    },
+    // [ID 6.6] 1단계 폴더 카드 헤더 Ctrl/Shift+클릭 다중 선택
+    onSelectFolderCardClick: (tabId, card, modifiers) => {
+      const tab = state.tabs.find((t) => t.id === tabId);
+      if (!tab?.snapshot || card.isRootFiles || card.isMemo) return;
+      const realFolders = getOrderedCards(state, tab.rootPath, tab.snapshot.cards).filter(
+        (c) => !c.isRootFiles && !c.isMemo,
+      );
+      const folderPaths = realFolders.map((c) => c.path);
+
+      if (modifiers.shift) {
+        const anchor =
+          state.selectionAnchorPath && folderPaths.includes(state.selectionAnchorPath)
+            ? state.selectionAnchorPath
+            : tab.focusedCardPath && folderPaths.includes(tab.focusedCardPath)
+              ? tab.focusedCardPath
+              : card.path;
+        const aIdx = folderPaths.indexOf(anchor);
+        const bIdx = folderPaths.indexOf(card.path);
+        state.selectedPaths.clear();
+        if (aIdx !== -1 && bIdx !== -1) {
+          const [start, end] = aIdx <= bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
+          for (let i = start; i <= end; i++) {
+            state.selectedPaths.add(folderPaths[i]);
+          }
+        } else {
+          state.selectedPaths.add(card.path);
+        }
+        state.selectionAnchorPath = anchor;
+        tab.focusedCardPath = card.path;
+        tab.focusedItemPath = null;
+        state.inspectedEntry = findEntryByPath(state, tab, card.path);
+        renderAll();
+        return;
+      }
+
+      if (modifiers.ctrl) {
+        // 기존 단일 포커스된 다른 실제 폴더 카드가 있으면 함께 다중 선택에 포함
+        if (
+          state.selectedPaths.size === 0 &&
+          tab.focusedItemPath === null &&
+          tab.focusedCardPath &&
+          tab.focusedCardPath !== card.path &&
+          folderPaths.includes(tab.focusedCardPath)
+        ) {
+          state.selectedPaths.add(tab.focusedCardPath);
+        }
+        if (state.selectedPaths.has(card.path)) {
+          state.selectedPaths.delete(card.path);
+        } else {
+          state.selectedPaths.add(card.path);
+        }
+        state.selectionAnchorPath = card.path;
+        tab.focusedCardPath = card.path;
+        tab.focusedItemPath = null;
+        state.inspectedEntry = findEntryByPath(state, tab, card.path);
+        renderAll();
+      }
     },
     onSelectRowClick: (tabId, cardPath, entry, flatRows, modifiers) => {
       const tab = state.tabs.find((t) => t.id === tabId);
@@ -2353,7 +2454,7 @@ function createBoardCallbacks(): FlowBoardCallbacks {
       }
       if (changed) {
         boardPanesEl
-          .querySelectorAll<HTMLElement>(".wfb-row.is-selected")
+          .querySelectorAll<HTMLElement>(".wfb-row.is-selected, .wfb-card.is-selected, .wfb-card-header.is-selected")
           .forEach((el) => el.classList.remove("is-selected"));
         if (tab) applyFocusDom(boardPanesEl, tab, false);
         renderFloatingBar();
@@ -2764,14 +2865,14 @@ async function bootstrap(): Promise<void> {
         createBoardCallbacks(),
       );
     },
-    // [ID 6.6] 빈 공간 사각형 드래그(마퀴) 다중 선택 동기화 -> 포커스·플로팅 바·상태바 즉시 갱신
+    // [ID 6.6] 빈 공간 사각형 드래그(마퀴) 다중 선택 동기화 -> 파일 행 & 폴더 카드 헤더 모두 포커스·플로팅 바·상태바 갱신
     onMarqueeSelectionUpdate: (tabId, lastCardPath, lastItemPath) => {
       const tab = state.tabs.find((t) => t.id === tabId);
-      if (tab && lastCardPath && lastItemPath) {
+      if (tab && lastCardPath) {
         tab.focusedCardPath = lastCardPath;
         tab.focusedItemPath = lastItemPath;
-        state.selectionAnchorPath = lastItemPath;
-        state.inspectedEntry = findEntryByPath(state, tab, lastItemPath);
+        state.selectionAnchorPath = lastItemPath ?? lastCardPath;
+        state.inspectedEntry = findEntryByPath(state, tab, lastItemPath ?? lastCardPath);
         applyFocusDom(boardPanesEl, tab, false);
       } else if (state.selectedPaths.size === 0) {
         state.selectionAnchorPath = null;
@@ -2974,6 +3075,31 @@ async function bootstrap(): Promise<void> {
       tab.focusedCardPath = isDetail ? tab.rootPath : cardPath;
       tab.focusedItemPath = focusPath;
       state.inspectedEntry = findEntryByPath(state, tab, focusPath);
+      renderAll();
+      applyFocusDom(boardPanesEl, tab, true);
+    },
+    // [ID 6.6] Shift + 4방향 -> 1단계 폴더 카드 범위 다중 선택
+    onRangeSelectFolderCards: (tabId, anchorCardPath, focusCardPath) => {
+      const tab = state.tabs.find((t) => t.id === tabId);
+      if (!tab?.snapshot) return;
+      const folderPaths = getOrderedCards(state, tab.rootPath, tab.snapshot.cards)
+        .filter((c) => !c.isRootFiles && !c.isMemo)
+        .map((c) => c.path);
+      const aIdx = folderPaths.indexOf(anchorCardPath);
+      const bIdx = folderPaths.indexOf(focusCardPath);
+      state.selectedPaths.clear();
+      if (aIdx !== -1 && bIdx !== -1) {
+        const [start, end] = aIdx <= bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
+        for (let i = start; i <= end; i++) {
+          state.selectedPaths.add(folderPaths[i]);
+        }
+      } else {
+        state.selectedPaths.add(focusCardPath);
+      }
+      state.selectionAnchorPath = anchorCardPath;
+      tab.focusedCardPath = focusCardPath;
+      tab.focusedItemPath = null;
+      state.inspectedEntry = findEntryByPath(state, tab, focusCardPath);
       renderAll();
       applyFocusDom(boardPanesEl, tab, true);
     },

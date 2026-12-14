@@ -287,6 +287,12 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
             const p = row.dataset.itemPath ?? "";
             row.classList.toggle("is-selected", state.selectedPaths.has(p));
           });
+          paneEl.querySelectorAll<HTMLElement>('.wfb-card-header[data-is-real-folder="1"]').forEach((hdr) => {
+            const p = hdr.dataset.cardPath ?? "";
+            const sel = state.selectedPaths.has(p);
+            hdr.classList.toggle("is-selected", sel);
+            hdr.closest<HTMLElement>(".wfb-card")?.classList.toggle("is-selected", sel);
+          });
           cleanup();
           actions.onMarqueeSelectionUpdate?.(tabId, null, null);
           return;
@@ -706,15 +712,55 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
       const rootPath = paneEl.dataset.rootPath ?? "";
       if (!orderKey || !rootPath) return;
       const isRealFolder = cardEl.dataset.isRootFiles !== "1" && cardEl.dataset.isMemo !== "1";
-      source = {
-        kind: "card",
-        rootPath,
-        orderKey,
-        cardPath,
-        isRealFolder,
-        label: cardEl.dataset.cardName ?? "폴더",
-        sourceEl: cardEl,
-      };
+
+      // [ID 6.6] 여러 폴더 카드가 다중 선택된 상태에서 헤더를 드래그 -> 일괄 이동 · 즐겨찾기 일괄 추가 · 외부 OLE 드래그
+      if (isRealFolder && state.selectedPaths.size > 1 && state.selectedPaths.has(cardPath)) {
+        const paths = Array.from(state.selectedPaths);
+        const folderItems: Array<{ path: string; label: string }> = [];
+        let allDirs = true;
+        for (const p of paths) {
+          const matchedCard = paneEl.querySelector<HTMLElement>(
+            `.wfb-card[data-card-path="${CSS.escape(p)}"]`,
+          );
+          if (
+            matchedCard &&
+            matchedCard.dataset.isRootFiles !== "1" &&
+            matchedCard.dataset.isMemo !== "1"
+          ) {
+            folderItems.push({ path: p, label: matchedCard.dataset.cardName ?? "폴더" });
+            continue;
+          }
+          const matchedRow = paneEl.querySelector<HTMLElement>(
+            `.wfb-row[data-item-path="${CSS.escape(p)}"]`,
+          );
+          if (matchedRow?.dataset.isDir === "1") {
+            folderItems.push({ path: p, label: matchedRow.dataset.itemName ?? "폴더" });
+          } else {
+            allDirs = false;
+            break;
+          }
+        }
+        source = {
+          kind: "file",
+          paths,
+          folderItems: allDirs ? folderItems : [],
+          singlePinnedParent: null,
+          singlePinnedPath: null,
+          label: allDirs ? `${paths.length}개 폴더 이동` : `${paths.length}개 항목 이동`,
+          isDir: allDirs,
+          sourceEl: cardEl,
+        };
+      } else {
+        source = {
+          kind: "card",
+          rootPath,
+          orderKey,
+          cardPath,
+          isRealFolder,
+          label: cardEl.dataset.cardName ?? "폴더",
+          sourceEl: cardEl,
+        };
+      }
     } else if (cardEl && rowEl && !isPointInRowEmptySpace(rowEl, e.clientX)) {
       const itemPath = rowEl.dataset.itemPath ?? "";
       const itemName = rowEl.dataset.itemName ?? "";
@@ -815,10 +861,16 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
       let lastCardPath: string | null = null;
       let lastItemPath: string | null = null;
 
-      source.paneEl.querySelectorAll<HTMLElement>(".wfb-row[data-item-path]").forEach((row) => {
-        const itemPath = row.dataset.itemPath;
-        if (!itemPath) return;
-        const r = row.getBoundingClientRect();
+      // [ID 6.6] 마키 계층 분리 규칙 -> 사각형에 실제 폴더 카드 헤더가 1개 이상 걸리면 폴더 카드만 선택,
+      // 헤더가 안 걸리면 기존대로 카드 내부 파일·하위폴더 행만 선택 (부모 폴더 + 내부 파일 혼입 사고 원천 차단)
+      const realFolderHeaders = Array.from(
+        source.paneEl.querySelectorAll<HTMLElement>('.wfb-card-header[data-is-real-folder="1"]'),
+      );
+      const hitFolderPaths: string[] = [];
+      for (const hdr of realFolderHeaders) {
+        const p = hdr.dataset.cardPath;
+        if (!p) continue;
+        const r = hdr.getBoundingClientRect();
         const hit =
           r.width > 0 &&
           r.height > 0 &&
@@ -826,13 +878,45 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
           r.right > left &&
           r.top < bottom &&
           r.bottom > top;
-        if (hit) {
-          nextSelected.add(itemPath);
-          lastCardPath = row.dataset.cardPath ?? null;
-          lastItemPath = itemPath;
+        if (hit) hitFolderPaths.push(p);
+      }
+
+      if (hitFolderPaths.length > 0) {
+        for (const p of hitFolderPaths) {
+          nextSelected.add(p);
+          lastCardPath = p;
+          lastItemPath = null;
         }
+      } else {
+        source.paneEl.querySelectorAll<HTMLElement>(".wfb-row[data-item-path]").forEach((row) => {
+          const itemPath = row.dataset.itemPath;
+          if (!itemPath) return;
+          const r = row.getBoundingClientRect();
+          const hit =
+            r.width > 0 &&
+            r.height > 0 &&
+            r.left < right &&
+            r.right > left &&
+            r.top < bottom &&
+            r.bottom > top;
+          if (hit) {
+            nextSelected.add(itemPath);
+            lastCardPath = row.dataset.cardPath ?? null;
+            lastItemPath = itemPath;
+          }
+        });
+      }
+
+      source.paneEl.querySelectorAll<HTMLElement>(".wfb-row[data-item-path]").forEach((row) => {
+        const itemPath = row.dataset.itemPath ?? "";
         row.classList.toggle("is-selected", nextSelected.has(itemPath));
       });
+      for (const hdr of realFolderHeaders) {
+        const p = hdr.dataset.cardPath ?? "";
+        const sel = nextSelected.has(p);
+        hdr.classList.toggle("is-selected", sel);
+        hdr.closest<HTMLElement>(".wfb-card")?.classList.toggle("is-selected", sel);
+      }
 
       state.selectedPaths.clear();
       nextSelected.forEach((p) => state.selectedPaths.add(p));

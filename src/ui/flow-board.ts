@@ -227,6 +227,11 @@ export interface FlowBoardCallbacks {
   onToggleSubfolder: (folderPath: string) => void;
   onInspectEntry: (entry: FsEntry | null) => void;
   onFocusCardItem: (tabId: string, cardPath: string, itemPath: string | null) => void;
+  onSelectFolderCardClick: (
+    tabId: string,
+    card: FolderCard,
+    modifiers: { ctrl: boolean; shift: boolean },
+  ) => void;
   onSelectRowClick: (
     tabId: string,
     cardPath: string,
@@ -1050,9 +1055,15 @@ function renderCard(
 
   const hasMoreBelow = isWindowed && offset + limit < flatRows.length;
 
+  const isRealFolder = !card.isRootFiles && !card.isMemo;
+  const isCardSelected = isRealFolder && state.selectedPaths.has(card.path);
+  const isCardCut =
+    isRealFolder && state.clipboard?.mode === "cut" && state.clipboard.paths.includes(card.path);
+
   const section = document.createElement("article");
   section.className =
-    `wfb-card${isFocused ? " is-focused" : ""}${card.isRootFiles ? " is-root-card" : ""}` +
+    `wfb-card${isFocused ? " is-focused" : ""}${isCardSelected ? " is-selected" : ""}${isCardCut ? " is-cut" : ""}` +
+    `${card.isRootFiles ? " is-root-card" : ""}` +
     `${card.isMemo ? " is-memo-card" : ""}${isMemoEditing ? " is-memo-editing" : ""}` +
     `${isRootMoved ? " is-root-moved" : ""}${isCollapsed ? " is-collapsed" : ""}` +
     `${sizeCfg.locked ? " is-height-locked" : ""}${isCarryTarget ? " is-carry-target" : ""}`;
@@ -1099,7 +1110,10 @@ function renderCard(
     e.preventDefault();
     e.stopPropagation();
     const onHeader = Boolean(targetEl?.closest(".wfb-card-header"));
-    cb.onFocusCardItem(tab.id, card.path, null);
+    // [ID 6.6] 이미 다중 선택된 폴더 카드 헤더를 우클릭할 때는 다중 선택을 유지해 일괄 복사·삭제·이동 허용
+    if (!(onHeader && state.selectedPaths.has(card.path))) {
+      cb.onFocusCardItem(tab.id, card.path, null);
+    }
     cb.onContextMenu(e, {
       kind: onHeader ? "card" : "card-empty",
       tabId: tab.id,
@@ -1229,11 +1243,21 @@ function renderCard(
     section.appendChild(header);
   } else {
     const header = document.createElement("div");
-    header.className = `wfb-card-header${isHeaderFocused ? " is-focused" : ""}`;
+    header.className = `wfb-card-header${isHeaderFocused ? " is-focused" : ""}${isCardSelected ? " is-selected" : ""}`;
     header.dataset.cardPath = card.path;
+    header.dataset.cardName = card.name;
+    header.dataset.isRealFolder = "1";
     const isRenamingCard = state.renamingPath === card.path;
     header.addEventListener("click", (e) => {
       if (isRenamingCard) return;
+      // [ID 6.6] 실제 폴더 카드 헤더 Ctrl/Shift+클릭 -> 폴더 다중 선택 (접기/펼치기 방지)
+      const ctrl = e.ctrlKey || e.metaKey;
+      const shift = e.shiftKey;
+      if (ctrl || shift) {
+        e.preventDefault();
+        cb.onSelectFolderCardClick(tab.id, card, { ctrl, shift });
+        return;
+      }
       // [ID 4.1] 좌측 화살표 클릭은 항상 1클릭 토글, 헤더 제목/바 영역은 1클릭 선택 · 2클릭 접기/펼치기
       const clickedChevron = Boolean((e.target as HTMLElement | null)?.closest(".wfb-chevron"));
       const wasHeaderFocused =

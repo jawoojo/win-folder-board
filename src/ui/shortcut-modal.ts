@@ -27,7 +27,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: "파일 관리 & 정리",
     items: [
       { keys: "Alt + 1 ~ 9", desc: "N번째 카드로 원키 즉시 이동" },
-      { keys: "Shift + ↑/↓", desc: "범위 다중 선택 (Ctrl/⌘+클릭 개별 선택)" },
+      { keys: "Shift + ↑↓←→", desc: "범위 다중 선택 (폴더 카드 · 파일, Ctrl/⌘+클릭 개별)" },
       { keys: "Ctrl/⌘ + A", desc: "현재 카드 전체 선택" },
       { keys: "Ctrl/⌘ + C/X/V", desc: "복사 · 잘라내기 · 붙여넣기" },
       { keys: "N / Shift+N", desc: "포커스 폴더에 새 파일 / 새 폴더 생성" },
@@ -44,7 +44,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: "Ctrl/⌘+B · *", desc: "파일 · 폴더 이름 굵게 토글" },
       { keys: "Space", desc: "폴더 카드 / 하위 폴더 접기·펼치기" },
       { keys: "[ / ]", desc: "포커스 폴더 하위(또는 전체) 일괄 접기/펼치기" },
-      { keys: "Shift + ←/→", desc: "카드 순서 좌/우 이동 (직속 카드 포함)" },
+      { keys: "Ctrl+Shift+←/→", desc: "카드 순서 좌/우 이동 (직속·메모 카드 포함)" },
       { keys: "L", desc: "포커스 카드 높이 강제 고정 토글" },
       { keys: "M", desc: "카드 우측 5글자 압축 날짜 표시 토글" },
       { keys: "V", desc: "2D 보드 ↔ 1열 자세히 보기 토글 (폴더별 기억)" },
