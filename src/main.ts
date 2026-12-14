@@ -608,6 +608,81 @@ function promptAddFavoriteByPath(): void {
   });
 }
 
+// [ID 4.2] 보드 드래그 -> 좌측 사이드바 즐겨찾기 지정 위치 즉시 끼워 넣기 (중복 시 제거하지 않고 안전 안내)
+function addFavoriteFoldersAt(
+  folders: Array<{ path: string; label: string }>,
+  insertIndex: number,
+): void {
+  if (folders.length === 0) return;
+  const existingNorms = new Set(state.favorites.map((f) => normalizePathKey(f.path)));
+  const toInsert: Array<{ id: string; label: string; path: string; kind: "favorite" }> = [];
+  const baseTs = Date.now();
+
+  for (let i = 0; i < folders.length; i++) {
+    const f = folders[i];
+    const norm = normalizePathKey(f.path);
+    if (!norm || existingNorms.has(norm)) continue;
+    existingNorms.add(norm);
+    toInsert.push({
+      id: `fav-${baseTs}-${i}`,
+      label: f.label.trim() || getFolderDisplayName(f.path),
+      path: f.path,
+      kind: "favorite",
+    });
+  }
+
+  if (toInsert.length === 0) {
+    showToast("이미 즐겨찾기에 등록된 폴더입니다");
+    return;
+  }
+
+  const safeIdx = Math.max(0, Math.min(state.favorites.length, insertIndex));
+  state.favorites.splice(safeIdx, 0, ...toInsert);
+  scheduleSave(state);
+  showToast(
+    toInsert.length === 1
+      ? `즐겨찾기 추가: ${toInsert[0].label}`
+      : `즐겨찾기 ${toInsert.length}개 추가`,
+  );
+  renderAll();
+}
+
+// [ID 6.5] 폴더 이동 시 열려 있는 다른 탭·즐겨찾기 경로까지 자동 추적해 경로 깨짐 방지
+function remapTabsAndFavoritesPaths(remaps: Array<{ oldPath: string; newPath: string }>): void {
+  if (remaps.length === 0) return;
+  const rewrite = (p: string): string => {
+    const pNorm = normalizePathKey(p);
+    for (const { oldPath, newPath } of remaps) {
+      const oldNorm = normalizePathKey(oldPath);
+      if (pNorm === oldNorm) return newPath;
+      if (pNorm.startsWith(`${oldNorm}/`)) {
+        const suffix = p.slice(oldPath.length);
+        return `${newPath}${suffix}`;
+      }
+    }
+    return p;
+  };
+
+  let changed = false;
+  for (const fav of state.favorites) {
+    const next = rewrite(fav.path);
+    if (next !== fav.path) {
+      fav.path = next;
+      changed = true;
+    }
+  }
+  for (const tab of state.tabs) {
+    const nextRoot = rewrite(tab.rootPath);
+    if (nextRoot !== tab.rootPath) {
+      tab.rootPath = nextRoot;
+      tab.title = getFolderDisplayName(nextRoot);
+      changed = true;
+    }
+    tab.history = tab.history.map(rewrite);
+  }
+  if (changed) scheduleSave(state);
+}
+
 // [ID 6.5] 파일·폴더 안전 일괄 이동 + 경로 자동 추적 + 통합 Ctrl+Z 역이동 지원
 async function performMoveItems(paths: string[], destDir: string): Promise<void> {
   if (paths.length === 0 || !destDir) return;
@@ -621,6 +696,7 @@ async function performMoveItems(paths: string[], destDir: string): Promise<void>
 
     pushUndoSnapshot(state, `항목 이동 (${remaps.length}개)`, revertMoves);
     remapMetadataPaths(state, remaps);
+    remapTabsAndFavoritesPaths(remaps);
     state.selectedPaths.clear();
     state.selectionAnchorPath = null;
     showToast(`${remaps.length}개 항목 이동됨`);
@@ -637,6 +713,7 @@ async function performRenameEntry(oldPath: string, newName: string): Promise<voi
     if (remap.oldPath !== remap.newPath) {
       pushUndoSnapshot(state, "이름 바꾸기");
       remapMetadataPaths(state, [remap]);
+      remapTabsAndFavoritesPaths([remap]);
       const active = getActiveTab(state);
       if (active?.focusedItemPath === oldPath) active.focusedItemPath = remap.newPath;
       if (active?.focusedCardPath === oldPath) active.focusedCardPath = remap.newPath;
@@ -2618,6 +2695,9 @@ async function bootstrap(): Promise<void> {
       } catch (err) {
         showToast(String(err));
       }
+    },
+    onAddFavoriteFolders: (folders, insertIndex) => {
+      addFavoriteFoldersAt(folders, insertIndex);
     },
   });
 

@@ -583,6 +583,26 @@ body.is-row-resizing {
   white-space: nowrap;
 }
 
+/* [ID 4.2] 폴더 카드·하위폴더 -> 사이드바 즐겨찾기 드래그 드롭 존 & 끼워 넣기 삽입선 */
+.wfb-sidebar-favorites {
+  border-radius: var(--radius-m);
+  padding: 2px;
+  margin: -2px;
+}
+
+.wfb-sidebar-favorites.is-fav-drop-target {
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 1px var(--border-focus-card);
+}
+
+.wfb-sidebar-item.is-fav-insert-before {
+  box-shadow: 0 -2px 0 0 var(--interactive-accent);
+}
+
+.wfb-sidebar-item.is-fav-insert-after {
+  box-shadow: 0 2px 0 0 var(--interactive-accent);
+}
+
 /* [ID 4.1] Flow 다단 캔버스 (순수 좌우 가로 스크롤 · 화면 높이 100% 채움 후 우측 다단 확장) */
 .wfb-panes {
   display: flex;
@@ -1959,7 +1979,7 @@ body.is-marquee-selecting * {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 240px;
+  max-width: 280px;
   padding: 5px 10px;
   border-radius: 7px;
   background: var(--bg-primary);
@@ -1976,6 +1996,17 @@ body.is-marquee-selecting * {
 
 .wfb-drag-ghost .wfb-svg-icon {
   color: var(--icon-muted);
+  flex-shrink: 0;
+}
+
+.wfb-drag-ghost.is-mode-move,
+.wfb-drag-ghost.is-mode-favorite {
+  border-color: var(--border-focus-row);
+}
+
+.wfb-drag-ghost.is-mode-move .wfb-svg-icon,
+.wfb-drag-ghost.is-mode-favorite .wfb-svg-icon {
+  color: var(--text-normal);
 }
 
 /* [ID 1.4] 설정 모달 (옵시디언 미니멀 무채색 톤 · 단축키 녹음기 · 세그먼트 · 토글 스위치) */

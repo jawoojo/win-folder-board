@@ -1,5 +1,6 @@
 import type { AppState } from "../state/store";
 import { isPointInRowEmptySpace } from "./flow-board";
+import type { IconName } from "./icons";
 import { createIcon } from "./icons";
 
 const DRAG_THRESHOLD_PX = 5;
@@ -33,6 +34,8 @@ export interface PointerDragActions {
   ) => void;
   // [ID 2.3] Windows 전용: 커서가 앱 창 경계를 벗어날 때 OLE DoDragDrop으로 즉시 핸드오프
   onStartExternalDrag?: (paths: string[]) => Promise<void> | void;
+  // [ID 4.2] 폴더 카드·하위폴더 -> 좌측 사이드바 즐겨찾기 영역 드래그로 지정 위치 즉시 끼워 넣기
+  onAddFavoriteFolders?: (folders: Array<{ path: string; label: string }>, insertIndex: number) => void;
 }
 
 type DragSource =
@@ -40,12 +43,15 @@ type DragSource =
       kind: "card";
       rootPath: string;
       orderKey: string;
+      cardPath: string;
+      isRealFolder: boolean;
       label: string;
       sourceEl: HTMLElement;
     }
   | {
       kind: "file";
       paths: string[];
+      folderItems: Array<{ path: string; label: string }>;
       singlePinnedParent: string | null;
       singlePinnedPath: string | null;
       label: string;
@@ -80,6 +86,11 @@ type PendingDrop =
       kind: "move";
       paths: string[];
       destDir: string;
+    }
+  | {
+      kind: "favorite-add";
+      folders: Array<{ path: string; label: string }>;
+      insertIndex: number;
     };
 
 function getParentDirOfPath(p: string): string {
@@ -112,12 +123,25 @@ function clearSubfolderDropHighlight(root: ParentNode = document): void {
 function clearAllDropHighlights(root: ParentNode = document): void {
   root
     .querySelectorAll<HTMLElement>(
-      ".is-drag-over, .is-reorder-before, .is-reorder-after, .is-drag-over-row",
+      ".is-drag-over, .is-reorder-before, .is-reorder-after, .is-drag-over-row, " +
+        ".is-fav-drop-target, .is-fav-insert-before, .is-fav-insert-after",
     )
     .forEach((el) => {
-      el.classList.remove("is-drag-over", "is-reorder-before", "is-reorder-after", "is-drag-over-row");
+      el.classList.remove(
+        "is-drag-over",
+        "is-reorder-before",
+        "is-reorder-after",
+        "is-drag-over-row",
+        "is-fav-drop-target",
+        "is-fav-insert-before",
+        "is-fav-insert-after",
+      );
     });
   clearSubfolderDropHighlight(root);
+}
+
+function normalizePathCompare(p: string): string {
+  return p.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
 }
 
 // [ID 6.7] 펼쳐진 하위 폴더(제목 + 자식 전체) 통합 둥근 블록 테두리 강조
@@ -149,6 +173,7 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
   let startX = 0;
   let startY = 0;
   let ghostEl: HTMLElement | null = null;
+  let lastGhostKey = "";
   let marqueeEl: HTMLElement | null = null;
   let pendingDrop: PendingDrop | null = null;
   let suppressClickUntil = 0;
@@ -198,6 +223,7 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
       ghostEl.remove();
       ghostEl = null;
     }
+    lastGhostKey = "";
     if (marqueeEl) {
       marqueeEl.remove();
       marqueeEl = null;
@@ -289,14 +315,39 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
   ): HTMLElement => {
     const el = document.createElement("div");
     el.className = "wfb-drag-ghost";
-    const iconName = src.kind === "card" ? "folder" : src.isDir ? "folder" : "file-text";
+    const iconName: IconName = src.kind === "card" ? "folder" : src.isDir ? "folder" : "file-text";
     el.appendChild(createIcon(iconName, 13));
     const text = document.createElement("span");
     text.textContent = src.label;
     el.appendChild(text);
     el.style.transform = `translate3d(${Math.round(x + 12)}px, ${Math.round(y + 12)}px, 0)`;
     document.body.appendChild(el);
+    lastGhostKey = `default|${iconName}|${src.label}`;
     return el;
+  };
+
+  // [ID 6.7 / 4.2] 드래그 의도(순서 변경 vs 실제 폴더 이동 vs 즐겨찾기 추가)를 고스트 배지에 실시간 표시 -> 오조작 방지
+  const updateGhostAppearance = (
+    mode: "default" | "reorder" | "move" | "favorite",
+    iconName: IconName,
+    label: string,
+  ) => {
+    if (!ghostEl) return;
+    const key = `${mode}|${iconName}|${label}`;
+    if (key === lastGhostKey) return;
+    lastGhostKey = key;
+    ghostEl.classList.toggle("is-mode-move", mode === "move");
+    ghostEl.classList.toggle("is-mode-favorite", mode === "favorite");
+    ghostEl.textContent = "";
+    ghostEl.appendChild(createIcon(iconName, 13));
+    const span = document.createElement("span");
+    span.textContent = label;
+    ghostEl.appendChild(span);
+  };
+
+  const resetGhostToSource = (src: Exclude<DragSource, { kind: "marquee" }>) => {
+    const iconName: IconName = src.kind === "card" ? "folder" : src.isDir ? "folder" : "file-text";
+    updateGhostAppearance("default", iconName, src.label);
   };
 
   const updateEdgeAutoScroll = (clientX: number, clientY: number, hit: Element | null) => {
@@ -354,39 +405,232 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
 
   const updateHoverTarget = (clientX: number, clientY: number) => {
     if (!source || source.kind === "marquee") return;
+    const activeSource = source;
     pendingDrop = null;
     clearAllDropHighlights();
 
-    // [ID 2.3] 향후 Windows OLE DoDragDrop 연계 지점:
-    // 커서가 창 밖으로 벗어나면(clientX < 0 || clientY < 0 || ...) Win32 DoDragDrop(CF_HDROP)으로 전환 가능
     const hit = document.elementFromPoint(clientX, clientY);
     updateEdgeAutoScroll(clientX, clientY, hit);
     if (!hit) {
       clearSpring();
+      resetGhostToSource(source);
       return;
     }
+
+    // [ID 4.2] 좌측 사이드바 즐겨찾기 드롭 존 -> 폴더 카드·하위폴더를 원하는 위치에 바로 끼워 넣기
+    const favZone = hit.closest<HTMLElement>('[data-drop-zone="favorites"]');
+    if (favZone && actions.onAddFavoriteFolders) {
+      const candidateFolders =
+        source.kind === "card"
+          ? source.isRealFolder
+            ? [{ path: source.cardPath, label: source.label }]
+            : []
+          : source.folderItems;
+
+      clearSpring();
+      if (candidateFolders.length > 0) {
+        favZone.classList.add("is-fav-drop-target");
+        const favRows = Array.from(favZone.querySelectorAll<HTMLElement>(".wfb-sidebar-item[data-fav-index]"));
+        const favRow = hit.closest<HTMLElement>(".wfb-sidebar-item[data-fav-index]");
+        let insertIndex = state.favorites.length;
+
+        if (favRow) {
+          const idx = Number(favRow.dataset.favIndex ?? "0");
+          const rect = favRow.getBoundingClientRect();
+          if (clientY < rect.top + rect.height / 2) {
+            favRow.classList.add("is-fav-insert-before");
+            insertIndex = idx;
+          } else {
+            favRow.classList.add("is-fav-insert-after");
+            insertIndex = idx + 1;
+          }
+        } else if (hit.closest(".wfb-sidebar-heading-row")) {
+          insertIndex = 0;
+          if (favRows[0]) favRows[0].classList.add("is-fav-insert-before");
+        } else {
+          insertIndex = state.favorites.length;
+          const lastRow = favRows[favRows.length - 1];
+          if (lastRow) lastRow.classList.add("is-fav-insert-after");
+        }
+
+        const existingSet = new Set(state.favorites.map((f) => normalizePathCompare(f.path)));
+        const newCount = candidateFolders.filter((f) => !existingSet.has(normalizePathCompare(f.path))).length;
+        if (newCount === 0) {
+          updateGhostAppearance("favorite", "star", "이미 즐겨찾기에 있음");
+        } else {
+          const ghostText =
+            candidateFolders.length === 1
+              ? `즐겨찾기 추가: ${candidateFolders[0].label}`
+              : `즐겨찾기 ${newCount}개 추가`;
+          updateGhostAppearance("favorite", "star", ghostText);
+        }
+        pendingDrop = {
+          kind: "favorite-add",
+          folders: candidateFolders,
+          insertIndex,
+        };
+      } else {
+        resetGhostToSource(source);
+      }
+      return;
+    }
+
+    // [ID 6.7] 하위 폴더 블록 드롭 + Spring-loaded 0.58초 자동 펼침 공용 헬퍼 (파일·폴더 카드 드래그 공용)
+    const tryMoveIntoCardOrSubfolder = (
+      movePaths: string[],
+      sourceLabel: string,
+      cardEl: HTMLElement,
+      rowEl: HTMLElement | null,
+    ) => {
+      const targetCardPath = cardEl.dataset.cardPath ?? "";
+      const targetCardName = cardEl.dataset.cardName ?? "폴더";
+
+      if (rowEl) {
+        const rowPath = rowEl.dataset.itemPath ?? "";
+        const rowName = rowEl.dataset.itemName ?? "폴더";
+        const rowParent = rowEl.dataset.parentPath ?? targetCardPath;
+        const rowIsDir = rowEl.dataset.isDir === "1";
+        const rowDepth = Number(rowEl.dataset.depth ?? "0");
+
+        const isExpanded = rowIsDir && state.expandedSubfolders.has(rowPath);
+        if (rowIsDir && !isExpanded && isValidFileDropDest(movePaths, rowPath)) {
+          if (springTargetPath !== rowPath) {
+            clearSpring();
+            springTargetPath = rowPath;
+            springTimer = window.setTimeout(() => {
+              springTimer = null;
+              springTargetPath = null;
+              actions.onExpandSubfolder(rowPath);
+            }, SPRING_EXPAND_DELAY_MS);
+          }
+        } else if (springTargetPath !== rowPath) {
+          clearSpring();
+        }
+
+        const subDest = rowIsDir ? rowPath : rowDepth > 0 ? rowParent : null;
+        if (subDest && subDest !== targetCardPath) {
+          if (isValidFileDropDest(movePaths, subDest)) {
+            highlightSubfolderBlock(cardEl, subDest);
+            const subLabel =
+              rowIsDir
+                ? rowName
+                : (cardEl.querySelector<HTMLElement>(
+                    `.wfb-row[data-item-path="${CSS.escape(subDest)}"]`,
+                  )?.dataset.itemName ?? targetCardName);
+            updateGhostAppearance("move", "arrow-right", `${sourceLabel} → ${subLabel} 안으로 이동`);
+            pendingDrop = { kind: "move", paths: movePaths, destDir: subDest };
+          } else {
+            resetGhostToSource(activeSource);
+          }
+          return;
+        }
+      } else {
+        clearSpring();
+      }
+
+      if (isValidFileDropDest(movePaths, targetCardPath)) {
+        cardEl.classList.add("is-drag-over");
+        updateGhostAppearance("move", "arrow-right", `${sourceLabel} → ${targetCardName} 안으로 이동`);
+        pendingDrop = { kind: "move", paths: movePaths, destDir: targetCardPath };
+      } else {
+        resetGhostToSource(activeSource);
+      }
+    };
 
     if (source.kind === "card") {
       const cardEl = hit.closest<HTMLElement>(".wfb-card");
       const paneEl = cardEl?.closest<HTMLElement>(".wfb-pane");
-      if (
-        cardEl &&
-        paneEl &&
-        paneEl.dataset.rootPath === source.rootPath &&
-        cardEl.dataset.orderKey &&
-        cardEl.dataset.orderKey !== source.orderKey
-      ) {
-        const rect = cardEl.getBoundingClientRect();
-        const position: "before" | "after" = clientY < rect.top + rect.height / 2 ? "before" : "after";
-        cardEl.classList.add(position === "before" ? "is-reorder-before" : "is-reorder-after");
-        pendingDrop = {
-          kind: "card",
-          rootPath: source.rootPath,
-          fromOrderKey: source.orderKey,
-          toOrderKey: cardEl.dataset.orderKey,
-          position,
-        };
+      if (!cardEl || !paneEl || paneEl.dataset.rootPath !== source.rootPath || !cardEl.dataset.orderKey) {
+        clearSpring();
+        resetGhostToSource(source);
+        return;
       }
+      if (cardEl.dataset.orderKey === source.orderKey) {
+        clearSpring();
+        resetGhostToSource(source);
+        return;
+      }
+
+      const targetIsRealFolder = cardEl.dataset.isRootFiles !== "1" && cardEl.dataset.isMemo !== "1";
+      const onHeader = hit.closest<HTMLElement>(".wfb-card-header");
+      const onFooter = hit.closest<HTMLElement>(".wfb-card-footer");
+      const isCollapsedTarget = cardEl.classList.contains("is-collapsed");
+
+      // [ID 6.7] 실제 폴더 카드 드래그 -> DOM 영역 기반 구분 (헤더/푸터=순서 변경, 본문/하위폴더/접힌 중앙=실제 폴더 이동)
+      if (source.isRealFolder && targetIsRealFolder) {
+        if (isCollapsedTarget) {
+          const headerRect = (onHeader ?? cardEl).getBoundingClientRect();
+          const relY = (clientY - headerRect.top) / Math.max(1, headerRect.height);
+          if (relY <= 0.28 || relY >= 0.72) {
+            clearSpring();
+            const position: "before" | "after" = relY <= 0.28 ? "before" : "after";
+            cardEl.classList.add(position === "before" ? "is-reorder-before" : "is-reorder-after");
+            updateGhostAppearance("reorder", "folder", `${source.label} (순서 변경)`);
+            pendingDrop = {
+              kind: "card",
+              rootPath: source.rootPath,
+              fromOrderKey: source.orderKey,
+              toOrderKey: cardEl.dataset.orderKey,
+              position,
+            };
+            return;
+          }
+          tryMoveIntoCardOrSubfolder([source.cardPath], source.label, cardEl, null);
+          return;
+        }
+
+        if (onHeader) {
+          clearSpring();
+          cardEl.classList.add("is-reorder-before");
+          updateGhostAppearance("reorder", "folder", `${source.label} (순서 변경)`);
+          pendingDrop = {
+            kind: "card",
+            rootPath: source.rootPath,
+            fromOrderKey: source.orderKey,
+            toOrderKey: cardEl.dataset.orderKey,
+            position: "before",
+          };
+          return;
+        }
+
+        if (onFooter) {
+          clearSpring();
+          cardEl.classList.add("is-reorder-after");
+          updateGhostAppearance("reorder", "folder", `${source.label} (순서 변경)`);
+          pendingDrop = {
+            kind: "card",
+            rootPath: source.rootPath,
+            fromOrderKey: source.orderKey,
+            toOrderKey: cardEl.dataset.orderKey,
+            position: "after",
+          };
+          return;
+        }
+
+        const rowEl = hit.closest<HTMLElement>(".wfb-row[data-item-path]");
+        tryMoveIntoCardOrSubfolder([source.cardPath], source.label, cardEl, rowEl);
+        return;
+      }
+
+      // 가상 카드(직속 파일·폴더 메모) 드래그 또는 가상 카드 대상 -> 카드 순서 변경만 허용
+      clearSpring();
+      const position: "before" | "after" = onHeader
+        ? "before"
+        : onFooter
+          ? "after"
+          : (() => {
+              const rect = cardEl.getBoundingClientRect();
+              return clientY < rect.top + rect.height / 2 ? "before" : "after";
+            })();
+      cardEl.classList.add(position === "before" ? "is-reorder-before" : "is-reorder-after");
+      updateGhostAppearance("reorder", "folder", `${source.label} (순서 변경)`);
+      pendingDrop = {
+        kind: "card",
+        rootPath: source.rootPath,
+        fromOrderKey: source.orderKey,
+        toOrderKey: cardEl.dataset.orderKey,
+        position,
+      };
       return;
     }
 
@@ -396,6 +640,7 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     // [ID 4.9] 폴더 메모 카드는 실제 폴더가 아니므로 파일 드롭 타겟에서 제외 (카드 순서 드래그는 위 card 분기에서 허용)
     if (!cardEl || cardEl.dataset.isMemo === "1") {
       clearSpring();
+      resetGhostToSource(source);
       return;
     }
     const cardPath = cardEl.dataset.cardPath ?? "";
@@ -404,7 +649,6 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
       const rowPath = rowEl.dataset.itemPath ?? "";
       const rowParent = rowEl.dataset.parentPath ?? cardPath;
       const rowIsDir = rowEl.dataset.isDir === "1";
-      const rowDepth = Number(rowEl.dataset.depth ?? "0");
       const rowPinned = rowEl.classList.contains("is-pinned");
 
       // 1) 같은 폴더 내 핀 고정 항목 순서 변경 (고정 하위폴더: 상·하 28% = 순서, 중앙 44% = 폴더 안 이동)
@@ -421,6 +665,7 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
         if (inEdge) {
           clearSpring();
           rowEl.classList.add("is-drag-over-row");
+          updateGhostAppearance("reorder", "pin", `${source.label} (핀 순서)`);
           pendingDrop = {
             kind: "pin-reorder",
             parentPath: rowParent,
@@ -430,41 +675,9 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
           return;
         }
       }
-
-      // 2) 접힌 하위 폴더 위 0.58초 호버 시 Spring-loaded 자동 펼침
-      const isExpanded = rowIsDir && state.expandedSubfolders.has(rowPath);
-      if (rowIsDir && !isExpanded && isValidFileDropDest(source.paths, rowPath)) {
-        if (springTargetPath !== rowPath) {
-          clearSpring();
-          springTargetPath = rowPath;
-          springTimer = window.setTimeout(() => {
-            springTimer = null;
-            springTargetPath = null;
-            actions.onExpandSubfolder(rowPath);
-          }, SPRING_EXPAND_DELAY_MS);
-        }
-      } else if (springTargetPath !== rowPath) {
-        clearSpring();
-      }
-
-      // 3) 하위 폴더 통합 둥근 블록 드롭 판별
-      const subDest = rowIsDir ? rowPath : rowDepth > 0 ? rowParent : null;
-      if (subDest && subDest !== cardPath) {
-        if (isValidFileDropDest(source.paths, subDest)) {
-          highlightSubfolderBlock(cardEl, subDest);
-          pendingDrop = { kind: "move", paths: source.paths, destDir: subDest };
-        }
-        return;
-      }
-    } else {
-      clearSpring();
     }
 
-    // 4) 카드 헤더 / 직속 행(depth 0) / 빈 공간 -> 카드 루트 폴더로 드롭
-    if (isValidFileDropDest(source.paths, cardPath)) {
-      cardEl.classList.add("is-drag-over");
-      pendingDrop = { kind: "move", paths: source.paths, destDir: cardPath };
-    }
+    tryMoveIntoCardOrSubfolder(source.paths, source.label, cardEl, rowEl);
   };
 
   actions.boardPanesEl.addEventListener("pointerdown", (e) => {
@@ -488,12 +701,16 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
 
     if (cardEl && (rootGrip || cardHeader)) {
       const orderKey = cardEl.dataset.orderKey;
+      const cardPath = cardEl.dataset.cardPath ?? "";
       const rootPath = paneEl.dataset.rootPath ?? "";
       if (!orderKey || !rootPath) return;
+      const isRealFolder = cardEl.dataset.isRootFiles !== "1" && cardEl.dataset.isMemo !== "1";
       source = {
         kind: "card",
         rootPath,
         orderKey,
+        cardPath,
+        isRealFolder,
         label: cardEl.dataset.cardName ?? "폴더",
         sourceEl: cardEl,
       };
@@ -509,9 +726,25 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
           : [itemPath];
       const pinned = rowEl.classList.contains("is-pinned");
 
+      // [ID 4.2] 드래그 항목이 전부 폴더일 때만 사이드바 즐겨찾기 드롭 허용 (파일 혼입 시 차단)
+      const folderItems: Array<{ path: string; label: string }> = [];
+      let allDirs = true;
+      for (const p of paths) {
+        const matchedRow = paneEl.querySelector<HTMLElement>(
+          `.wfb-row[data-item-path="${CSS.escape(p)}"]`,
+        );
+        if (matchedRow?.dataset.isDir === "1") {
+          folderItems.push({ path: p, label: matchedRow.dataset.itemName ?? itemName });
+        } else {
+          allDirs = false;
+          break;
+        }
+      }
+
       source = {
         kind: "file",
         paths,
+        folderItems: allDirs ? folderItems : [],
         singlePinnedParent: pinned && paths.length === 1 ? parentPath : null,
         singlePinnedPath: pinned && paths.length === 1 ? itemPath : null,
         label: paths.length > 1 ? `${paths.length}개 항목 이동` : itemName,
@@ -608,7 +841,7 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
       return;
     }
 
-    // [ID 2.3] 파일·하위폴더 드래그 중 커서가 앱 창 경계를 벗어나면 즉시 Win32 OLE DoDragDrop으로 전환
+    // [ID 2.3 / 4.2] 파일·하위폴더 드래그 중 창 경계 이탈 시 OLE 전환 (단, 좌측 사이드바 즐겨찾기 드롭 중에는 보류)
     if (source.kind === "file" && actions.onStartExternalDrag && (e.buttons & 1) !== 0) {
       const margin = 2;
       const outside =
@@ -617,8 +850,13 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
         e.clientY <= margin ||
         e.clientY >= window.innerHeight - margin;
       if (outside) {
-        triggerExternalHandoff(source.paths);
-        return;
+        const nearSidebarFav =
+          source.folderItems.length > 0 &&
+          Boolean(document.elementFromPoint(Math.max(4, e.clientX), e.clientY)?.closest('[data-drop-zone="favorites"]'));
+        if (!nearSidebarFav) {
+          triggerExternalHandoff(source.paths);
+          return;
+        }
       }
     }
 
@@ -654,6 +892,8 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
       actions.onReorderPinnedItem(drop.parentPath, drop.fromPath, drop.toPath);
     } else if (drop.kind === "move") {
       actions.onMoveItemsToFolder(drop.paths, drop.destDir);
+    } else if (drop.kind === "favorite-add") {
+      actions.onAddFavoriteFolders?.(drop.folders, drop.insertIndex);
     }
   });
 

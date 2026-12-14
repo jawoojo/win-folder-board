@@ -23,7 +23,9 @@ export function renderSidebar(container: HTMLElement, state: AppState, cb: Sideb
   const activePath = getActiveTab(state)?.rootPath ?? "";
 
   const favSection = document.createElement("div");
-  favSection.className = "wfb-sidebar-section";
+  favSection.className = "wfb-sidebar-section wfb-sidebar-favorites";
+  // [ID 4.2] 보드 폴더 카드·하위폴더 드래그 -> 즐겨찾기 즉시 끼워 넣기 드롭 존
+  favSection.dataset.dropZone = "favorites";
 
   const favHeading = document.createElement("div");
   favHeading.className = "wfb-sidebar-heading-row";
@@ -44,9 +46,9 @@ export function renderSidebar(container: HTMLElement, state: AppState, cb: Sideb
   favHeading.appendChild(addFavBtn);
   favSection.appendChild(favHeading);
 
-  for (const item of state.favorites) {
-    favSection.appendChild(createPlaceRow(item, "star", activePath, cb, true));
-  }
+  state.favorites.forEach((item, idx) => {
+    favSection.appendChild(createPlaceRow(item, "star", activePath, cb, true, idx));
+  });
   container.appendChild(favSection);
 
   const driveSection = document.createElement("div");
@@ -85,10 +87,15 @@ function createPlaceRow(
   activePath: string,
   cb: SidebarCallbacks,
   removable: boolean,
+  favIndex?: number,
 ): HTMLElement {
   const row = document.createElement("div");
   row.className = `wfb-sidebar-item${activePath === item.path ? " is-active" : ""}`;
   row.title = `${item.path} (Ctrl+클릭 또는 휠 클릭: 새 탭)`;
+  if (typeof favIndex === "number") {
+    row.dataset.favIndex = String(favIndex);
+    row.dataset.favPath = item.path;
+  }
 
   row.appendChild(createIcon(iconName, 14));
 
