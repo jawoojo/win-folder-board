@@ -15,7 +15,6 @@ import {
   getCardStateKey,
   getCardStyleKey,
   getOrderedCards,
-  getSecondaryTab,
   isItemPinned,
   resolveFolderSortMode,
 } from "../state/store";
@@ -211,7 +210,6 @@ export function isPointInRowEmptySpace(rowEl: HTMLElement, clientX: number): boo
 }
 
 export interface FlowBoardCallbacks {
-  onFocusPane: (tabId: string) => void;
   onEnterFolder: (tabId: string, folderPath: string, folderName: string, forceNewTab: boolean) => void;
   onOpenFile: (entry: FsEntry) => void;
   onToggleCardCollapse: (cardPath: string) => void;
@@ -527,35 +525,25 @@ export function renderBoardPanes(container: HTMLElement, state: AppState, cb: Fl
   const paneHeight = container.clientHeight || window.innerHeight - 100;
 
   container.textContent = "";
-  container.classList.toggle("is-split", state.splitEnabled);
   container.style.setProperty("--flow-col-width", `${state.columnWidth}px`);
 
   const renderedPanes: HTMLElement[] = [];
 
-  const mountPane = (tab: TabState, isPrimary: boolean) => {
-    const pane = renderSinglePane(tab, isPrimary, paneHeight, state, cb);
+  const primary = getActiveTab(state);
+  if (primary) {
+    const pane = renderSinglePane(primary, paneHeight, state, cb);
     container.appendChild(pane);
     applyPaneColumnWidth(pane, state);
     paneObservedWidths.set(pane, Math.round(pane.clientWidth));
-    const prev = prevPaneState.get(tab.id);
+    const prev = prevPaneState.get(primary.id);
     if (prev) {
-      restoreScrollWithTrailingSlack(pane, prev.scrollLeft, prev.rootPath === tab.rootPath);
+      restoreScrollWithTrailingSlack(pane, prev.scrollLeft, prev.rootPath === primary.rootPath);
     }
     renderedPanes.push(pane);
     requestAnimationFrame(() => rebuildColumnResizers(pane, container, state, cb));
-  };
-
-  const primary = getActiveTab(state);
-  if (primary) {
-    mountPane(primary, true);
   }
 
-  const secondary = getSecondaryTab(state);
-  if (state.splitEnabled && secondary) {
-    mountPane(secondary, false);
-  }
-
-  // [ID 4.1.7] 창 크기·사이드바·2분할 탭 폭 변화 시 각 페인의 N분할 열 폭 및 리사이저 즉시 재동기화
+  // [ID 4.1.7] 창 크기·사이드바 폭 변화 시 페인의 N분할 열 폭 및 리사이저 즉시 재동기화
   if (renderedPanes.length > 0 && typeof ResizeObserver !== "undefined") {
     paneResizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -575,18 +563,14 @@ export function renderBoardPanes(container: HTMLElement, state: AppState, cb: Fl
 
 function renderSinglePane(
   tab: TabState,
-  isPrimary: boolean,
   paneHeight: number,
   state: AppState,
   cb: FlowBoardCallbacks,
 ): HTMLElement {
   const pane = document.createElement("section");
-  pane.className = `wfb-pane${isPrimary ? " is-active-pane" : ""}`;
+  pane.className = "wfb-pane is-active-pane";
   pane.dataset.tabId = tab.id;
   pane.dataset.rootPath = tab.rootPath;
-  pane.addEventListener("mousedown", () => {
-    if (!isPrimary) cb.onFocusPane(tab.id);
-  });
 
   // [ID 6.3] 빈 캔버스 우클릭 메뉴 -> 현재 루트에 새 파일/새 폴더 생성 지원
   pane.addEventListener("contextmenu", (e) => {

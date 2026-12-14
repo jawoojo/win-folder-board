@@ -6,10 +6,9 @@ export interface TabBarCallbacks {
   onCloseTab: (tabId: string) => void;
   onTogglePinTab: (tabId: string) => void;
   onNewTab: () => void;
-  onToggleSplit: () => void;
 }
 
-// [ID 4.3] 상단 브라우저형 탭 바 렌더링 (1px 선형 SVG · 고정 탭 · 휠 클릭 닫기 · 2분할 토글)
+// [ID 4.3] 상단 브라우저형 탭 바 렌더링 (1px 선형 SVG · 고정 탭 · 휠 클릭 닫기)
 export function renderTabBar(container: HTMLElement, state: AppState, cb: TabBarCallbacks): void {
   container.textContent = "";
 
@@ -19,8 +18,7 @@ export function renderTabBar(container: HTMLElement, state: AppState, cb: TabBar
   for (const tab of state.tabs) {
     const el = document.createElement("div");
     const isActive = tab.id === state.activeTabId;
-    const isSecondary = state.splitEnabled && tab.id === state.secondaryTabId;
-    el.className = `wfb-tab${isActive ? " is-active" : ""}${isSecondary ? " is-secondary" : ""}${tab.pinned ? " is-pinned" : ""}`;
+    el.className = `wfb-tab${isActive ? " is-active" : ""}${tab.pinned ? " is-pinned" : ""}`;
     el.title = tab.rootPath;
 
     el.addEventListener("mousedown", (e) => {
@@ -75,18 +73,4 @@ export function renderTabBar(container: HTMLElement, state: AppState, cb: TabBar
   list.appendChild(addBtn);
 
   container.appendChild(list);
-
-  // [ID 4.4] 우측 2개 탭 나란히 보기(Dual Split) 아이콘 토글
-  const actions = document.createElement("div");
-  actions.className = "wfb-tab-actions";
-
-  const splitBtn = document.createElement("button");
-  splitBtn.type = "button";
-  splitBtn.className = `wfb-tool-btn${state.splitEnabled ? " is-active" : ""}`;
-  splitBtn.title = "2개 탭 나란히 보기 토글";
-  splitBtn.appendChild(createIcon("columns-2", 14));
-  splitBtn.addEventListener("click", cb.onToggleSplit);
-  actions.appendChild(splitBtn);
-
-  container.appendChild(actions);
 }

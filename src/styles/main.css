@@ -199,11 +199,6 @@ body.is-row-resizing {
   padding-bottom: 1px;
 }
 
-.wfb-tab.is-secondary {
-  background: var(--tab-secondary-bg);
-  border-color: var(--border-focus-card);
-}
-
 .wfb-tab-icon {
   color: var(--icon-muted);
 }
@@ -607,10 +602,6 @@ body.is-row-resizing {
   padding: 12px 14px 8px;
   display: flex;
   flex-direction: column;
-}
-
-.wfb-panes.is-split .wfb-pane + .wfb-pane {
-  border-left: 1px solid var(--border-subtle);
 }
 
 /* [ID 4.1] width와 column-width를 동일 CSS 변수로 묶어 100% 높이 채움 후 오른쪽으로 무한 열 확장 */

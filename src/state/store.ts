@@ -128,9 +128,6 @@ export interface AppState {
   favorites: QuickPlace[];
   tabs: TabState[];
   activeTabId: string | null;
-  // [ID 4.4] 2개 탭 나란히 보기(Dual Split Toggle) 보조 탭 ID
-  splitEnabled: boolean;
-  secondaryTabId: string | null;
   // [ID 4.2] 좌측 베이스캠프 사이드바 접기/펼치기 상태
   sidebarOpen: boolean;
   // [ID 4.5] 고정 탭에서 1단계 폴더 진입 시 자동으로 새 탭 생성 옵션
@@ -224,8 +221,6 @@ export function createInitialState(): AppState {
     favorites: [],
     tabs: [],
     activeTabId: null,
-    splitEnabled: false,
-    secondaryTabId: null,
     sidebarOpen: true,
     pinnedTabOpensNewTab: true,
     globalHotkey: DEFAULT_GLOBAL_HOTKEY,
@@ -268,13 +263,6 @@ export function createInitialState(): AppState {
 
 export function getActiveTab(state: AppState): TabState | null {
   return state.tabs.find((t) => t.id === state.activeTabId) ?? null;
-}
-
-export function getSecondaryTab(state: AppState): TabState | null {
-  if (!state.splitEnabled) return null;
-  const candidate = state.tabs.find((t) => t.id === state.secondaryTabId && t.id !== state.activeTabId);
-  if (candidate) return candidate;
-  return state.tabs.find((t) => t.id !== state.activeTabId) ?? null;
 }
 
 export function getCardSizeConfig(

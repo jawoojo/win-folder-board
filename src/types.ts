@@ -98,7 +98,6 @@ export interface PersistedState {
   favorites: QuickPlace[];
   tabs: PersistedTabRecord[];
   activeTabIndex: number;
-  splitEnabled: boolean;
   folderOrder: Record<string, string[]>;
   folderSortModes?: Record<string, FileSortMode>;
   cardSizes: Record<string, CardSizeConfig>;

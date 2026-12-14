@@ -69,7 +69,6 @@ export function serializeState(state: AppState): PersistedState {
       pinned: t.pinned,
     })),
     activeTabIndex: activeIdx,
-    splitEnabled: state.splitEnabled,
     folderOrder: mapToRecord(state.folderOrder),
     folderSortModes: mapToRecord(state.folderSortModes),
     cardSizes: mapToRecord(state.cardSizes),
@@ -161,9 +160,6 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
     }
     if (Array.isArray(parsed.favorites)) {
       state.favorites = parsed.favorites;
-    }
-    if (typeof parsed.splitEnabled === "boolean") {
-      state.splitEnabled = parsed.splitEnabled;
     }
 
     if (parsed.folderOrder && typeof parsed.folderOrder === "object") {

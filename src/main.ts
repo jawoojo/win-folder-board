@@ -51,7 +51,6 @@ import {
   getCardStateKey,
   getCardStyleKey,
   getOrderedCards,
-  getSecondaryTab,
   isItemPinned,
   resolveFolderSortMode,
 } from "./state/store";
@@ -1685,8 +1684,6 @@ function syncDirectoryWatcher(): void {
   const roots = new Set<string>();
   const active = getActiveTab(state);
   if (active?.rootPath) roots.add(active.rootPath);
-  const secondary = getSecondaryTab(state);
-  if (secondary?.rootPath) roots.add(secondary.rootPath);
 
   const extraSubfolders = Array.from(state.expandedSubfolders.keys());
   void watchDirectories(Array.from(roots), extraSubfolders);
@@ -1694,11 +1691,7 @@ function syncDirectoryWatcher(): void {
 
 async function refreshVisibleTabs(): Promise<void> {
   const active = getActiveTab(state);
-  const secondary = getSecondaryTab(state);
-  const jobs: Promise<void>[] = [];
-  if (active) jobs.push(refreshTabQuietly(active.id));
-  if (secondary && secondary.id !== active?.id) jobs.push(refreshTabQuietly(secondary.id));
-  await Promise.all(jobs);
+  if (active) await refreshTabQuietly(active.id);
 }
 
 function applyBulkCardSize(action: string): void {
@@ -2068,14 +2061,6 @@ function renderToolbar(): void {
 
 function createBoardCallbacks(): FlowBoardCallbacks {
   return {
-    onFocusPane: (tabId) => {
-      if (state.activeTabId !== tabId) {
-        state.secondaryTabId = state.activeTabId;
-        state.activeTabId = tabId;
-        scheduleSave(state);
-        renderAll();
-      }
-    },
     onEnterFolder: (tabId, folderPath, folderName, forceNewTab) => {
       enterFolder(tabId, folderPath, folderName, forceNewTab);
     },
@@ -2272,25 +2257,6 @@ function renderAll(): void {
     onNewTab: () => {
       const root = state.basecamp?.defaultRoot ?? ".";
       void openTab(root, "새 탭", false);
-    },
-    onToggleSplit: () => {
-      if (!state.splitEnabled && state.tabs.length < 2) {
-        const active = getActiveTab(state);
-        if (active) {
-          state.splitEnabled = true;
-          scheduleSave(state);
-          void openTab(active.rootPath, active.title, false, true);
-          return;
-        }
-      }
-      state.splitEnabled = !state.splitEnabled;
-      if (state.splitEnabled && !getSecondaryTab(state)) {
-        const other = state.tabs.find((t) => t.id !== state.activeTabId);
-        state.secondaryTabId = other?.id ?? null;
-      }
-      scheduleSave(state);
-      renderAll();
-      syncDirectoryWatcher();
     },
   });
 
@@ -2535,15 +2501,10 @@ async function openTab(
   rootPath: string,
   title: string,
   pinned: boolean,
-  asSecondary = false,
 ): Promise<void> {
   const tab = createTab(rootPath, title, pinned);
   state.tabs.push(tab);
-  if (asSecondary) {
-    state.secondaryTabId = tab.id;
-  } else {
-    state.activeTabId = tab.id;
-  }
+  state.activeTabId = tab.id;
   await navigateTab(tab.id, rootPath, title);
 }
 
@@ -2558,10 +2519,6 @@ function closeTab(tabId: string): void {
 
   if (state.activeTabId === tabId) {
     state.activeTabId = state.tabs[Math.max(0, idx - 1)]?.id ?? null;
-  }
-  if (state.secondaryTabId === tabId) {
-    state.secondaryTabId = state.tabs.find((t) => t.id !== state.activeTabId)?.id ?? null;
-    if (!state.secondaryTabId) state.splitEnabled = false;
   }
   scheduleSave(state);
   renderAll();
@@ -2988,10 +2945,6 @@ async function bootstrap(): Promise<void> {
     if (active && watchedRoots.includes(active.rootPath)) {
       void refreshTabQuietly(active.id);
     }
-    const secondary = getSecondaryTab(state);
-    if (secondary && secondary.id !== active?.id && watchedRoots.includes(secondary.rootPath)) {
-      void refreshTabQuietly(secondary.id);
-    }
   });
 
   // [ID 4.9] 앱 종료·창 숨김 시 편집 중이던 폴더 메모 미저장 내용 최후 플러시
@@ -3053,12 +3006,6 @@ async function bootstrap(): Promise<void> {
     }
     const activeIdx = Math.max(0, Math.min(state.tabs.length - 1, persisted.activeTabIndex ?? 0));
     state.activeTabId = state.tabs[activeIdx].id;
-    if (state.splitEnabled && state.tabs.length >= 2) {
-      const other = state.tabs.find((t) => t.id !== state.activeTabId);
-      state.secondaryTabId = other?.id ?? null;
-    } else {
-      state.splitEnabled = false;
-    }
     await Promise.all(state.tabs.map((t) => navigateTab(t.id, t.rootPath, t.title)));
   } else {
     const firstFav = state.favorites[0];
