@@ -40,17 +40,24 @@
 
 1. **순수 가로 스크롤 + 다단 연속 이어짐**:
    * Flow 캔버스(`.wfb-pane`)는 **`overflow-x: auto; overflow-y: hidden`**(세로 캔버스 스크롤 금지).
-   * `.wfb-flow`는 `height: 100%; width: var(--flow-col-width); column-width: var(--flow-col-width); column-fill: auto`.
+   * `.wfb-flow`는 `width: var(--flow-col-width); column-width: var(--flow-col-width); column-fill: auto`이며, 높이는 `1열` 카드에 딱 떨어지는 양자화 높이(`64 + N×25px`)로 동적 지정해 이어지는 열 바닥선과 마무리 카드 바닥선을 정렬한다.
    * `.wfb-card`는 **`break-inside: auto; box-decoration-break: slice;`**로 열 하단에서 자연스럽게 다음 열 상단으로 이어지며, 카드 본문에 `overflow-y: auto`를 걸지 않는다(카드 내부 스크롤은 **가상 윈도우 슬라이스**로 구현).
-2. **카드 높이 강제 고정(Lock)**:
-   * 파일이 0~3개뿐인 카드를 지정 높이로 유지할 때도 `overflow-y: auto` 대신 **투명 `26px` 스페이서 행**을 채워 다단 이어짐(`break-inside: auto`)을 깨뜨리지 않는다.
-3. **OS 종속 코드 격리 (`src-tauri/src/platform/`)**:
-   * 전체 코드 80%+는 공용 코어로 유지하고, Windows Win32 전용 코드(`SHGetFileInfoW`, `DoDragDrop`, `IContextMenu`, `IFileOperation`, `TrySuspend`)는 반드시 `src-tauri/src/platform/windows.rs`에만 격리한다.
+   * 휠 라우팅: **포커스된 스크롤 카드 위**에서만 일반 휠로 카드 세로 스크롤, 그 외 보드 전체(비포커스 카드·짧은 카드·빈 공간)는 일반 휠로 한 손 가로 스크롤(`Shift+휠`은 어디서든 가로 스크롤).
+2. **상대 비율 카드 크기 & 높이 강제 고정(Lock)**:
+   * 프리셋 `1/3 · 1/2 · 1열 · ∞` 및 수동 드래그(`colRatio`)는 창 높이(`boardPanesEl.clientHeight` 단일 기준) 기준 상대 비율로 계산하며, `avoidOrphanFooterRows`로 푸터만 다음 열 상단에 단독 밀리는 현상을 차단한다.
+   * 파일이 0~3개뿐인 카드를 지정 높이로 유지할 때도 `overflow-y: auto` 대신 **투명 `25px` 스페이서 행**을 채워 다단 이어짐(`break-inside: auto`)을 깨뜨리지 않는다.
+3. **직속 파일 카드 상태 키 분리 (`__ROOT_FILES__::`)**:
+   * 부모 탭의 일반 폴더 카드(`card.path`)와 자식 탭의 직속 파일 카드(`isRootFiles`, 동일 `card.path`)가 `collapsedCards`·`cardSizes`에서 충돌하지 않도록 반드시 `getCardStateKey(card)`를 사용한다.
+   * 0번 위치 직속 파일 카드(헤더 없음)는 절대 접히지 않게 보호하며, `persistence.ts`의 경로 추적(`remapMetadataPaths`)과 14일 GC는 `stripCardStateKeyPrefix`로 접두사를 인식한다.
+4. **OS 종속 코드 격리 (`src-tauri/src/platform/`) & 영속 파일 3종 분리**:
+   * 전체 코드 80%+는 공용 코어로 유지하고, Windows Win32 전용 코드(`SHGetFileInfoW`, `CF_HDROP`, `DoDragDrop`, `IContextMenu` 항목/폴더 배경, `ShellExecuteW`, `TrySuspend`)는 반드시 `src-tauri/src/platform/windows.rs`에만 격리한다.
    * `windows` 크레이트는 `Cargo.toml`의 `[target.'cfg(windows)'.dependencies]`에만 두어 macOS 개발 빌드가 깨지지 않게 유지한다.
-4. **클라우드 드라이브 안전 방어선**:
+   * `%APPDATA%\WinFolderBoard\` 아래 `state.json`(UI·메타데이터), `window-state.json`(창 위치·크기·최대화), `search-cache.json`(검색 인덱스 캐시)을 분리 저장해 Rust↔TS 저장 경합을 차단한다.
+5. **클라우드 드라이브 안전 방어선 & 중복 실행 방지**:
    * `is_cloud_placeholder`가 참인 파일(Google Drive/OneDrive 온라인 전용 파일)은 내용을 임의로 읽거나 썸네일 추출을 시도하지 않는다.
-5. **지연 로딩(Lazy Loading)**:
-   * `'내 PC'`·드라이브·하위 폴더는 사용자가 실제로 진입한 깊이만 읽으며, 검색 인덱스도 현재 열린 작업공간 내부로만 한정한다.
+   * `tauri_plugin_single_instance`는 `src-tauri/src/lib.rs`의 `tauri::Builder`에 **최우선 등록**하여 중복 실행 시 기존 트레이 창을 즉시 깨운다.
+6. **지연 로딩(Lazy Loading) & 2단계 증분 검색 인덱스**:
+   * `'내 PC'`·드라이브·하위 폴더는 사용자가 실제로 진입한 깊이만 읽으며, 검색 인덱스(`search.rs`)는 현재 열린 작업공간 내부만 비동기(`spawn_blocking`) + `search-cache.json` 재활용 + `watcher.rs` 180ms 배치 화이트칠 패치(500건 초과 시 백그라운드 무중단 스왑)로 유지한다.
 
 ---
 
@@ -61,15 +68,22 @@
 3. **한글 IME 안전 가드**: 단축키는 물리 키코드(`e.code`) 기반으로 처리하고, `Enter`/`Esc` 등에서 `!e.isComposing` 및 `INPUT`/`TEXTAREA` 포커스 양보를 지킨다.
 4. **Windows 원자적 파일 저장**: `state.json` 덮어쓰기 시 Windows에서는 기존 파일이 있으면 `fs::rename`이 실패할 수 있으므로 `#[cfg(target_os = "windows")]` 분기를 유지한다.
 5. **Tauri v2 `dragDropEnabled: false` 필수 유지**: `src-tauri/tauri.conf.json`에서 창 기본값 `dragDropEnabled: true`를 끄지 않으면 Tauri 네이티브 드롭 핸들러가 내부 HTML5 `dragover`/`drop` 이벤트를 가로채 초록 `+` 커서가 뜨고 드래그 이동·카드 순서 변경이 무력화된다.
+6. **Windows 비정수 DPI(125%/150%) 세로 계층선 유령선 방지**: `repeating-linear-gradient` 대신 개별 `border-left: 1px` 요소(`.wfb-row-guide-line`)를 유지한다.
+7. **접힌 카드 `break-after: auto` 필수 유지**: `.wfb-card.is-collapsed .wfb-card-header`에 `break-after: avoid`가 걸리면 연속 접힌 카드가 다음 열로 통째 밀려 앞 열 하단에 빈 공간이 생긴다.
+8. **다단 카드 드래그 중 텍스트 겹침 방지**: Chromium 다단 엔진에서 동적 행 변경 시 뒤쪽 열 텍스트가 `y=0`에 겹치는 fragment 캐시 버그를 막기 위해 `forceCleanFlowReflow`를 유지하고, 드래그·렌더·스크롤 모두 `boardPanesEl.clientHeight` 단일 기준 높이를 사용한다.
+9. **Windows 크레이트 버전 매핑 유지**: `tauri 2.13` + `webview2-com 0.39` 조합은 `windows-core-webview2 = { package = "windows-core", version = "0.62" }` 별칭이 필요하며, `[profile.release]`는 재빌드 속도 단축을 위해 `lto = "thin"`을 유지한다.
 
 ---
 
 ## 5. 빌드 검증 & 협업 규칙
 
 * **수정 후 순차 검증 명령**:
-  ```bash
-  npm run build && cd src-tauri && cargo check
-  ```
+  * macOS/Linux: `npm run build && cd src-tauri && cargo check`
+  * Windows PowerShell 5.1 (`&&` 미지원):
+    ```powershell
+    npm run build; if ($LASTEXITCODE -eq 0) { Push-Location src-tauri; cargo check; $rc = $LASTEXITCODE; Pop-Location; exit $rc } else { exit $LASTEXITCODE }
+    ```
+* **단일 포터블 `.exe` 빌드 명령**: `npm run tauri build -- --no-bundle` → `src-tauri/target/release/win-folder-board.exe` (~5.7MB)
 * **CDD-LD 주석 표준**: 새로 추가·수정한 코드 블록에는 `// [ID X.Y] 요약 -> 의도/방어 이유` 형식의 1~2줄 주석을 함께 작성하고, 요청받지 않은 무관한 코드의 드라이브바이 수정은 피한다.
 * **의견 vs 실행**: 사용자가 의견이나 비교를 물으면 코드를 먼저 고치지 말고 솔직하게 답한 뒤 확인을 받고 진행한다.
 * **언어**: 간결한 한국어로 소통한다.
