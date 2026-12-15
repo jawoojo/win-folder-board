@@ -91,7 +91,10 @@ function createPlaceRow(
 ): HTMLElement {
   const row = document.createElement("div");
   row.className = `wfb-sidebar-item${activePath === item.path ? " is-active" : ""}`;
-  row.title = `${item.path} (Ctrl+클릭 또는 휠 클릭: 새 탭)`;
+  const shortcutNum = removable && typeof favIndex === "number" && favIndex < 9 ? favIndex + 1 : null;
+  row.title = shortcutNum
+    ? `${item.path} (단축키 ${shortcutNum} · Shift+${shortcutNum} 새 탭 · Alt+${shortcutNum} 항목 이동)`
+    : `${item.path} (Ctrl+클릭 또는 휠 클릭: 새 탭)`;
   if (typeof favIndex === "number") {
     row.dataset.favIndex = String(favIndex);
     row.dataset.favPath = item.path;
@@ -115,6 +118,17 @@ function createPlaceRow(
   });
 
   if (removable) {
+    // [ID 4.2] 우측 슬롯에 1~9 단축키 번호와 호버 시 제거(×) 버튼을 겹쳐 배치 -> 호버 시 레이아웃 흔들림 방지
+    const tail = document.createElement("span");
+    tail.className = "wfb-sidebar-tail";
+
+    if (shortcutNum !== null) {
+      const badge = document.createElement("span");
+      badge.className = "wfb-sidebar-shortcut";
+      badge.textContent = String(shortcutNum);
+      tail.appendChild(badge);
+    }
+
     const rmBtn = document.createElement("button");
     rmBtn.type = "button";
     rmBtn.className = "wfb-sidebar-remove-btn";
@@ -124,7 +138,8 @@ function createPlaceRow(
       e.stopPropagation();
       cb.onRemoveFavorite(item.path);
     });
-    row.appendChild(rmBtn);
+    tail.appendChild(rmBtn);
+    row.appendChild(tail);
   }
 
   return row;

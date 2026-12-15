@@ -1162,6 +1162,11 @@ impl PlatformAdapter for WindowsAdapter {
         let Ok(meta) = std::fs::symlink_metadata(path) else {
             return false;
         };
+        self.is_cloud_placeholder_from_meta(path, &meta)
+    }
+
+    fn is_cloud_placeholder_from_meta(&self, _path: &Path, meta: &std::fs::Metadata) -> bool {
+        // [ID 2.4 / 3.3] 이미 확보한 symlink_metadata 속성 재활용 -> 파일당 Win32 OS 호출 50% 절감
         let attrs = meta.file_attributes();
         (attrs & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)) != 0
     }
@@ -1339,4 +1344,103 @@ pub fn resume_webview(window: &tauri::WebviewWindow) {
         }
         let _ = controller.SetIsVisible(true);
     });
+}
+
+// [ID 5.5] 한국어 모드 검색창 진입 시 Windows IME를 한글(Native) 상태로 안전 전환
+// -> 1) 현재 포그라운드 창이 우리 앱일 때만 실행 2) 활성 키보드 레이아웃이 한국어(LANG_KOREAN=0x12)일 때만 실행
+// -> 3) WebView2 자식 프로세스 포커스 HWND의 기본 IME 창에 IMC_SETCONVERSIONMODE 전송, Windows 11 TSF 미반영 시에만 VK_HANGUL 1회 폴백
+pub fn ensure_korean_ime(window: &tauri::WebviewWindow) {
+    use windows::Win32::UI::Input::Ime::ImmGetDefaultIMEWnd;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyboardLayout, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+        VK_HANGUL,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GUITHREADINFO, GetAncestor, GetForegroundWindow, GetGUIThreadInfo,
+        GetWindowThreadProcessId, GA_ROOT, SendMessageW, WM_IME_CONTROL,
+    };
+
+    const LANG_KOREAN: usize = 0x12;
+    const IMC_GETCONVERSIONMODE: usize = 0x0001;
+    const IMC_SETCONVERSIONMODE: usize = 0x0002;
+    const IME_CMODE_NATIVE: isize = 0x0001;
+
+    let Ok(main_hwnd_raw) = window.hwnd() else {
+        return;
+    };
+    let main_hwnd = HWND(main_hwnd_raw.0 as *mut std::ffi::c_void);
+
+    unsafe {
+        // 다른 앱으로 포커스가 이미 넘어간 경우 타 앱 IME를 절대 건드리지 않음
+        let fg_hwnd = GetForegroundWindow();
+        if fg_hwnd != main_hwnd && GetAncestor(fg_hwnd, GA_ROOT) != main_hwnd {
+            return;
+        }
+
+        let mut gui = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        let focus_hwnd = if GetGUIThreadInfo(0, &mut gui).is_ok() && !gui.hwndFocus.0.is_null() {
+            gui.hwndFocus
+        } else {
+            fg_hwnd
+        };
+        if focus_hwnd.0.is_null() {
+            return;
+        }
+
+        let focus_tid = GetWindowThreadProcessId(focus_hwnd, None);
+        let hkl = GetKeyboardLayout(focus_tid);
+        let primary_lang = (hkl.0 as usize) & 0x03FF;
+        if primary_lang != LANG_KOREAN {
+            // 영어·일본어 등 외국어 키보드 레이아웃 사용자는 무간섭 유지
+            return;
+        }
+
+        let ime_hwnd = ImmGetDefaultIMEWnd(focus_hwnd);
+        if ime_hwnd.0.is_null() {
+            return;
+        }
+
+        let cur_mode = SendMessageW(ime_hwnd, WM_IME_CONTROL, WPARAM(IMC_GETCONVERSIONMODE), LPARAM(0)).0;
+        if (cur_mode & IME_CMODE_NATIVE) != 0 {
+            // 이미 한글 모드면 그대로 유지 (역토글 방지)
+            return;
+        }
+
+        let _ = SendMessageW(
+            ime_hwnd,
+            WM_IME_CONTROL,
+            WPARAM(IMC_SETCONVERSIONMODE),
+            LPARAM(cur_mode | IME_CMODE_NATIVE),
+        );
+
+        let after_mode =
+            SendMessageW(ime_hwnd, WM_IME_CONTROL, WPARAM(IMC_GETCONVERSIONMODE), LPARAM(0)).0;
+        if (after_mode & IME_CMODE_NATIVE) == 0 {
+            let inputs = [
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VK_HANGUL,
+                            ..Default::default()
+                        },
+                    },
+                },
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VK_HANGUL,
+                            dwFlags: KEYEVENTF_KEYUP,
+                            ..Default::default()
+                        },
+                    },
+                },
+            ];
+            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
 }

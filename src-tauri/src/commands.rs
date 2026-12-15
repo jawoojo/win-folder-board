@@ -68,7 +68,8 @@ fn build_entry(path: &Path, adapter: &dyn platform::PlatformAdapter) -> Option<F
         size: if is_dir { 0 } else { meta.len() },
         modified_ms: system_time_to_ms(meta.modified()),
         created_ms: system_time_to_ms(meta.created()),
-        is_cloud_placeholder: adapter.is_cloud_placeholder(path),
+        // [ID 3.3] 이미 읽은 symlink_metadata를 재활용해 파일당 중복 Win32 호출 제거
+        is_cloud_placeholder: adapter.is_cloud_placeholder_from_meta(path, &meta),
     })
 }
 
@@ -155,18 +156,28 @@ pub fn get_basecamp_info() -> BasecampInfo {
     }
 }
 
-// [ID 3.3 / 5.4] 현재 탭의 Flow 보드 스냅샷 로딩 + 검색 수첩 백그라운드 선행 워밍업
+// [ID 3.3 / 5.4] 현재 탭의 Flow 보드 스냅샷 비동기 로딩 (spawn_blocking으로 UI/IPC 스레드 차단 방지)
+// -> skip_search_warmup=true 시 즐겨찾기 초회 예열에서 불필요한 재귀 검색 인덱싱을 생략해 CPU/디스크 낭비 차단
 #[tauri::command]
-pub fn load_board_snapshot(
+pub async fn load_board_snapshot(
     search_index: State<'_, SearchIndexState>,
     root_path: String,
+    skip_search_warmup: Option<bool>,
 ) -> Result<BoardSnapshot, String> {
+    if !skip_search_warmup.unwrap_or(false) && Path::new(&root_path).exists() {
+        search_index.warm_up_root(&root_path);
+    }
+
+    tauri::async_runtime::spawn_blocking(move || build_board_snapshot_sync(root_path))
+        .await
+        .map_err(|e| format!("스냅샷 로딩 스레드 오류: {e}"))?
+}
+
+fn build_board_snapshot_sync(root_path: String) -> Result<BoardSnapshot, String> {
     let root = Path::new(&root_path);
     if !root.exists() {
         return Err(format!("경로를 찾을 수 없습니다: {root_path}"));
     }
-
-    search_index.warm_up_root(&root_path);
 
     let adapter = platform::current();
     let read_dir = std::fs::read_dir(root).map_err(|e| format!("폴더 읽기 실패: {e}"))?;
@@ -248,21 +259,85 @@ pub fn load_board_snapshot(
         });
     }
 
-    for folder in top_folders {
-        let folder_path = Path::new(&folder.path);
-        let (items, total_count) = scan_children(folder_path, adapter.as_ref(), CARD_INITIAL_ITEM_LIMIT);
-        cards.push(FolderCard {
-            name: folder.name,
-            path: folder.path,
-            is_root_files: false,
-            is_memo: false,
-            memo_content: None,
-            memo_read_only_reason: None,
-            modified_ms: folder.modified_ms,
-            created_ms: folder.created_ms,
-            items,
-            total_count,
+    // [ID 3.3] 1단계 하위 폴더 카드 스캔 -> 4개 이상일 때 최대 4스레드 동적 작업 분배로 NVMe/SSD 병렬 가속
+    // -> 3개 이하는 스레드 생성 비용 없이 단일 스레드 실행, 구형 HDD 경합 방지를 위해 워커 상한 4개 고정
+    if top_folders.len() < 4 {
+        for folder in top_folders {
+            let folder_path = Path::new(&folder.path);
+            let (items, total_count) =
+                scan_children(folder_path, adapter.as_ref(), CARD_INITIAL_ITEM_LIMIT);
+            cards.push(FolderCard {
+                name: folder.name,
+                path: folder.path,
+                is_root_files: false,
+                is_memo: false,
+                memo_content: None,
+                memo_read_only_reason: None,
+                modified_ms: folder.modified_ms,
+                created_ms: folder.created_ms,
+                items,
+                total_count,
+            });
+        }
+    } else {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let worker_count = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 4)
+            .min(top_folders.len());
+        let next_idx = AtomicUsize::new(0);
+        let folders_ref = &top_folders;
+
+        let mut indexed_cards: Vec<(usize, FolderCard)> = std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(worker_count);
+            for _ in 0..worker_count {
+                handles.push(s.spawn(|| {
+                    let worker_adapter = platform::current();
+                    let mut local = Vec::new();
+                    loop {
+                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                        if idx >= folders_ref.len() {
+                            break;
+                        }
+                        let folder = &folders_ref[idx];
+                        let (items, total_count) = scan_children(
+                            Path::new(&folder.path),
+                            worker_adapter.as_ref(),
+                            CARD_INITIAL_ITEM_LIMIT,
+                        );
+                        local.push((
+                            idx,
+                            FolderCard {
+                                name: folder.name.clone(),
+                                path: folder.path.clone(),
+                                is_root_files: false,
+                                is_memo: false,
+                                memo_content: None,
+                                memo_read_only_reason: None,
+                                modified_ms: folder.modified_ms,
+                                created_ms: folder.created_ms,
+                                items,
+                                total_count,
+                            },
+                        ));
+                    }
+                    local
+                }));
+            }
+
+            let mut merged = Vec::with_capacity(folders_ref.len());
+            for handle in handles {
+                if let Ok(part) = handle.join() {
+                    merged.extend(part);
+                }
+            }
+            merged
         });
+
+        indexed_cards.sort_by_key(|(idx, _)| *idx);
+        cards.extend(indexed_cards.into_iter().map(|(_, card)| card));
     }
 
     let root_name = root
@@ -555,17 +630,29 @@ pub fn find_missing_paths(paths: Vec<String>) -> Vec<String> {
     storage::find_missing_paths(paths)
 }
 
-// [ID 5.4] 현재 탭 루트 하위 1~5ms 비동기 초고속 검색 -> 메인 UI 블로킹 없이 백그라운드 스레드 풀 실행
+// [ID 5.4 / 5.5] 현재 탭 루트 하위 1~5ms 비동기 초고속 검색 -> 메인 UI 블로킹 없이 백그라운드 스레드 풀 실행
 #[tauri::command]
 pub async fn search_in_board(
     search_index: State<'_, SearchIndexState>,
     root_path: String,
     query: String,
+    korean_qwerty: Option<bool>,
 ) -> Result<Vec<SearchHit>, String> {
     let idx = search_index.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || idx.search(&root_path, &query))
+    let enable_ko_qwerty = korean_qwerty.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || idx.search(&root_path, &query, enable_ko_qwerty))
         .await
         .map_err(|e| format!("검색 작업 오류: {e}"))?
+}
+
+// [ID 5.5] 한국어 모드 검색창 포커스 시 한글 IME 자동 전환 (외국어 키보드 레이아웃은 자동 무간섭)
+#[tauri::command]
+pub fn ensure_korean_ime(window: WebviewWindow) -> Result<(), String> {
+    let win_clone = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        platform::ensure_korean_ime(&win_clone);
+    });
+    Ok(())
 }
 
 // [ID 6.5 / 5.4] 새 파일 생성 + 검색 수첩 0ms 즉시 부분 패치

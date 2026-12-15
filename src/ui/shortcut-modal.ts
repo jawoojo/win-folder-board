@@ -11,7 +11,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: "↑ ↓ ← →", desc: "항목 · 카드 · 인접 열 이동 (양 끝 열 정지)" },
       { keys: "Tab / Shift+Tab", desc: "다음 · 이전 카드 순차 이동" },
-      { keys: "1 ~ 9", desc: "N번째 카드로 즉시 점프" },
+      { keys: "1 ~ 9", desc: "즐겨찾기 1~9번 폴더 즉시 이동 (Shift: 새 탭)" },
       { keys: "Ctrl/⌘ + ←/→", desc: "첫 번째 · 마지막 카드로 점프" },
       { keys: "Ctrl/⌘ + ↑/↓", desc: "현재 카드 맨 위 · 맨 아래로 점프" },
       { keys: "PgUp/Dn · U/D", desc: "현재 카드 15줄씩 빠른 이동" },
@@ -26,7 +26,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "파일 관리 & 정리",
     items: [
-      { keys: "Alt + 1 ~ 9", desc: "N번째 카드로 원키 즉시 이동" },
+      { keys: "Alt + 1 ~ 9", desc: "선택 항목을 즐겨찾기 1~9번 폴더로 즉시 이동" },
       { keys: "Shift + ↑↓←→", desc: "범위 다중 선택 (폴더 카드 · 파일, Ctrl/⌘+클릭 개별)" },
       { keys: "Ctrl/⌘ + A", desc: "현재 카드 전체 선택" },
       { keys: "Ctrl/⌘ + C/X/V", desc: "복사 · 잘라내기 · 붙여넣기" },

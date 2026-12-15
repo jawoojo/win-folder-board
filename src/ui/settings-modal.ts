@@ -1,12 +1,14 @@
 import type { AppState } from "../state/store";
-import { DEFAULT_GLOBAL_HOTKEY } from "../state/store";
-import type { ContextMenuMode, FileSortMode, ThemeMode } from "../types";
+import { DEFAULT_GLOBAL_HOTKEY, resolveEffectiveLanguage } from "../state/store";
+import type { AppLanguage, ContextMenuMode, FileSortMode, ThemeMode } from "../types";
 import { createIcon } from "./icons";
 
 export interface SettingsModalCallbacks {
   onApplyGlobalHotkey: (shortcut: string) => Promise<boolean>;
   onToggleAutoFocusSearchOnSummon: (enabled: boolean) => void;
   onToggleEscToHideWindow: (enabled: boolean) => void;
+  onChangeLanguage: (lang: AppLanguage) => void;
+  onToggleAutoKoreanIme: (enabled: boolean) => void;
   onToggleTraySuspend: (enabled: boolean) => Promise<void>;
   onTogglePinnedTabNewTab: (enabled: boolean) => void;
   onChangeContextMenuMode: (mode: ContextMenuMode) => void;
@@ -285,6 +287,40 @@ function rerenderModalBody(): void {
       "열린 메뉴·검색·선택·포커스를 단계별로 먼저 해제하고, 아무 포커스도 없을 때 Esc로 창을 트레이로 숨깁니다.",
       createToggleSwitch(state.escToHideWindow, (next) => {
         cb.onToggleEscToHideWindow(next);
+        rerenderModalBody();
+      }),
+    ),
+  );
+
+  // [ID 5.5] 언어·검색 입력 모드 (외국어 배포 대비: 영어 모드에서는 영문 기본 유지)
+  const effectiveLang = resolveEffectiveLanguage(state);
+  sec1.appendChild(
+    createSettingRow(
+      "언어 / 검색 입력 모드",
+      "자동은 OS 언어를 따릅니다. 한국어 모드에서는 초성·영타 한글 보정과 한글 IME 전환을 사용하며, English 모드에서는 영문 기본으로 동작합니다.",
+      createSegmentControl<AppLanguage>(
+        [
+          { value: "auto", label: "자동" },
+          { value: "ko", label: "한국어" },
+          { value: "en", label: "English" },
+        ],
+        state.language,
+        (lang) => {
+          cb.onChangeLanguage(lang);
+          rerenderModalBody();
+        },
+      ),
+    ),
+  );
+
+  sec1.appendChild(
+    createSettingRow(
+      "검색 시 한글 IME 자동 전환",
+      effectiveLang === "ko"
+        ? "/ · Ctrl+F · 창 호출로 검색창 진입 시 영문 상태라면 자동으로 한글 입력 모드로 전환합니다."
+        : "현재 English 모드이므로 영문 기본으로 유지됩니다. (한국어 모드에서만 작동)",
+      createToggleSwitch(state.autoKoreanImeOnSearch, (next) => {
+        cb.onToggleAutoKoreanIme(next);
         rerenderModalBody();
       }),
     ),

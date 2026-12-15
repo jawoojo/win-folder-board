@@ -444,6 +444,7 @@ pub fn run() {
             commands::save_persisted_state,
             commands::find_missing_paths,
             commands::search_in_board,
+            commands::ensure_korean_ime,
             commands::create_new_file,
             commands::create_new_folder,
             commands::rename_entry,

@@ -14,7 +14,9 @@ import type {
 import type { AppState, UndoSnapshot } from "./store";
 import {
   DEFAULT_COLUMN_WIDTH,
+  DEFAULT_DETAIL_COLUMNS,
   DEFAULT_FLOW_COLS,
+  DEFAULT_SEARCH_COLUMNS,
   MAX_COLUMN_WIDTH,
   MEMO_CARD_ORDER_KEY,
   MEMO_CARD_STATE_PREFIX,
@@ -22,6 +24,7 @@ import {
   MIN_FLOW_COLS,
   ROOT_FILES_ORDER_KEY,
   ROOT_FILES_STATE_PREFIX,
+  normalizeColumnLayout,
   stripCardStateKeyPrefix,
 } from "./store";
 
@@ -63,6 +66,8 @@ export function serializeState(state: AppState): PersistedState {
     traySuspendEnabled: state.traySuspendEnabled,
     autoFocusSearchOnSummon: state.autoFocusSearchOnSummon,
     escToHideWindow: state.escToHideWindow,
+    language: state.language,
+    autoKoreanImeOnSearch: state.autoKoreanImeOnSearch,
     pinnedTabOpensNewTab: state.pinnedTabOpensNewTab,
     contextMenuMode: state.contextMenuMode,
     sidebarOpen: state.sidebarOpen,
@@ -80,6 +85,8 @@ export function serializeState(state: AppState): PersistedState {
     folderSortModes: mapToRecord(state.folderSortModes),
     folderViewModes: mapToRecord(state.folderViewModes),
     detailSort: state.detailSort,
+    detailColumns: state.detailColumns,
+    searchColumns: state.searchColumns,
     cardSizes: mapToRecord(state.cardSizes),
     collapsedCards: Array.from(state.collapsedCards),
     expandedSubfolders: Array.from(state.persistedExpandedSubfolders),
@@ -143,6 +150,12 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
     if (typeof parsed.escToHideWindow === "boolean") {
       state.escToHideWindow = parsed.escToHideWindow;
     }
+    if (parsed.language === "auto" || parsed.language === "ko" || parsed.language === "en") {
+      state.language = parsed.language;
+    }
+    if (typeof parsed.autoKoreanImeOnSearch === "boolean") {
+      state.autoKoreanImeOnSearch = parsed.autoKoreanImeOnSearch;
+    }
     if (typeof parsed.pinnedTabOpensNewTab === "boolean") {
       state.pinnedTabOpensNewTab = parsed.pinnedTabOpensNewTab;
     }
@@ -197,6 +210,12 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
       (parsed.detailSort.dir === "asc" || parsed.detailSort.dir === "desc")
     ) {
       state.detailSort = { key: parsed.detailSort.key, dir: parsed.detailSort.dir };
+    }
+    if (parsed.detailColumns) {
+      state.detailColumns = normalizeColumnLayout(parsed.detailColumns, DEFAULT_DETAIL_COLUMNS);
+    }
+    if (parsed.searchColumns) {
+      state.searchColumns = normalizeColumnLayout(parsed.searchColumns, DEFAULT_SEARCH_COLUMNS);
     }
     if (parsed.cardSizes && typeof parsed.cardSizes === "object") {
       state.cardSizes = new Map(Object.entries(parsed.cardSizes));

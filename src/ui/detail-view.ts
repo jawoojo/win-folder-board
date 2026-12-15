@@ -5,6 +5,15 @@ import type { FlowBoardCallbacks } from "./flow-board";
 import { formatBytes, formatFullDate } from "./format";
 import { createIcon } from "./icons";
 import { createNativeEntryIcon } from "./native-icons";
+import type { ColumnDef } from "./table-columns";
+import { renderInteractiveColumnHeader } from "./table-columns";
+
+const DETAIL_COLUMN_DEFS: Record<DetailSortKey, ColumnDef<DetailSortKey>> = {
+  name: { key: "name", label: "이름", defaultTrack: "minmax(220px, 1fr)", minWidth: 100, maxWidth: 720 },
+  modified: { key: "modified", label: "수정된 날짜", defaultTrack: "142px", minWidth: 96, maxWidth: 260 },
+  type: { key: "type", label: "유형", defaultTrack: "104px", minWidth: 64, maxWidth: 240 },
+  size: { key: "size", label: "크기", defaultTrack: "88px", minWidth: 58, maxWidth: 180, alignRight: true },
+};
 
 function formatEntryType(entry: FsEntry): string {
   if (entry.isDir) return "파일 폴더";
@@ -294,33 +303,16 @@ export function renderDetailPane(
   const header = document.createElement("div");
   header.className = "wfb-detail-header";
 
-  const columns: Array<{ key: DetailSortKey; label: string; alignRight?: boolean }> = [
-    { key: "name", label: "이름" },
-    { key: "modified", label: "수정된 날짜" },
-    { key: "type", label: "유형" },
-    { key: "size", label: "크기", alignRight: true },
-  ];
-
-  for (const col of columns) {
-    const activeSort = state.detailSort.key === col.key;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className =
-      `wfb-detail-col-btn${activeSort ? " is-active" : ""}${col.alignRight ? " is-right" : ""}`;
-    const span = document.createElement("span");
-    span.textContent = col.label;
-    btn.appendChild(span);
-    if (activeSort) {
-      btn.appendChild(
-        createIcon(state.detailSort.dir === "asc" ? "chevron-up" : "chevron-down", 12, "wfb-detail-sort-arrow"),
-      );
-    }
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      cb.onChangeDetailSort(col.key);
-    });
-    header.appendChild(btn);
-  }
+  renderInteractiveColumnHeader<DetailSortKey>({
+    headerEl: header,
+    gridOwnerEl: cardWrap,
+    columns: state.detailColumns,
+    defs: DETAIL_COLUMN_DEFS,
+    activeSort: state.detailSort,
+    onSortClick: (key) => cb.onChangeDetailSort(key),
+    onReorder: (next) => cb.onUpdateDetailColumns(next),
+    onResizeCommit: (next) => cb.onUpdateDetailColumns(next),
+  });
   cardWrap.appendChild(header);
 
   const list = document.createElement("div");
@@ -396,70 +388,71 @@ export function renderDetailPane(
         });
       });
 
-      // 1열: 이름 + 네이티브 아이콘 + 핀 + 클라우드 배지
-      const nameCell = document.createElement("div");
-      nameCell.className = "wfb-detail-cell wfb-detail-cell-name";
+      // [ID 4.10] 사용자 지정 컬럼 순서(detailColumns)에 맞춰 셀 동적 렌더링
+      for (const col of state.detailColumns) {
+        if (col.key === "name") {
+          const nameCell = document.createElement("div");
+          nameCell.className = "wfb-detail-cell wfb-detail-cell-name";
 
-      nameCell.appendChild(
-        createNativeEntryIcon({
-          path: entry.path,
-          isDir: entry.isDir,
-          extension: entry.extension,
-          isCloudPlaceholder: entry.isCloudPlaceholder,
-          size: 15,
-          className: "wfb-entry-icon",
-        }),
-      );
+          nameCell.appendChild(
+            createNativeEntryIcon({
+              path: entry.path,
+              isDir: entry.isDir,
+              extension: entry.extension,
+              isCloudPlaceholder: entry.isCloudPlaceholder,
+              size: 15,
+              className: "wfb-entry-icon",
+            }),
+          );
 
-      if (isRenaming) {
-        nameCell.appendChild(createDetailRenameInput(entry.path, entry.name, entry.isDir, cb));
-      } else {
-        const nameWrap = document.createElement("span");
-        nameWrap.className = "wfb-row-name";
-        const nameText = document.createElement("span");
-        nameText.className = `wfb-name-text${hl ? ` hl-${hl}` : ""}${bold ? " is-bold" : ""}`;
-        nameText.textContent = entry.name;
-        nameWrap.appendChild(nameText);
-        nameCell.appendChild(nameWrap);
+          if (isRenaming) {
+            nameCell.appendChild(createDetailRenameInput(entry.path, entry.name, entry.isDir, cb));
+          } else {
+            const nameWrap = document.createElement("span");
+            nameWrap.className = "wfb-row-name";
+            const nameText = document.createElement("span");
+            nameText.className = `wfb-name-text${hl ? ` hl-${hl}` : ""}${bold ? " is-bold" : ""}`;
+            nameText.textContent = entry.name;
+            nameWrap.appendChild(nameText);
+            nameCell.appendChild(nameWrap);
+          }
+
+          // [ID 6.2 / 4.10] 보드 뷰와 동일한 투명 선형 압정 아이콘(wfb-row-pin) -> 사각형 기본 버튼 테두리 제거 + 호버 즉시 핀 토글
+          const pinBtn = document.createElement("button");
+          pinBtn.type = "button";
+          pinBtn.className = `wfb-row-pin${pinned ? " is-pinned" : ""}`;
+          pinBtn.title = pinned ? "상단 고정 해제 (P · 드래그로 고정 순서 변경)" : "상단 고정 (P)";
+          pinBtn.appendChild(createIcon("pin", 11));
+          pinBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            cb.onTogglePinItem(snapshot.rootPath, entry.path);
+          });
+          nameCell.appendChild(pinBtn);
+
+          if (entry.isCloudPlaceholder) {
+            const cloud = createIcon("cloud", 12, "wfb-cloud-badge");
+            cloud.title = "클라우드 온라인 전용 파일 (실행 전까지 다운로드하지 않음)";
+            nameCell.appendChild(cloud);
+          }
+
+          row.appendChild(nameCell);
+        } else if (col.key === "modified") {
+          const dateCell = document.createElement("div");
+          dateCell.className = "wfb-detail-cell wfb-detail-cell-date";
+          dateCell.textContent = formatFullDate(entry.modifiedMs);
+          row.appendChild(dateCell);
+        } else if (col.key === "type") {
+          const typeCell = document.createElement("div");
+          typeCell.className = "wfb-detail-cell wfb-detail-cell-type";
+          typeCell.textContent = formatEntryType(entry);
+          row.appendChild(typeCell);
+        } else if (col.key === "size") {
+          const sizeCell = document.createElement("div");
+          sizeCell.className = "wfb-detail-cell wfb-detail-cell-size";
+          sizeCell.textContent = entry.isDir ? "" : formatBytes(entry.size);
+          row.appendChild(sizeCell);
+        }
       }
-
-      // [ID 6.2 / 4.10] 보드 뷰와 동일한 투명 선형 압정 아이콘(wfb-row-pin) -> 사각형 기본 버튼 테두리 제거 + 호버 즉시 핀 토글
-      const pinBtn = document.createElement("button");
-      pinBtn.type = "button";
-      pinBtn.className = `wfb-row-pin${pinned ? " is-pinned" : ""}`;
-      pinBtn.title = pinned ? "상단 고정 해제 (P · 드래그로 고정 순서 변경)" : "상단 고정 (P)";
-      pinBtn.appendChild(createIcon("pin", 11));
-      pinBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        cb.onTogglePinItem(snapshot.rootPath, entry.path);
-      });
-      nameCell.appendChild(pinBtn);
-
-      if (entry.isCloudPlaceholder) {
-        const cloud = createIcon("cloud", 12, "wfb-cloud-badge");
-        cloud.title = "클라우드 온라인 전용 파일 (실행 전까지 다운로드하지 않음)";
-        nameCell.appendChild(cloud);
-      }
-
-      row.appendChild(nameCell);
-
-      // 2열: 수정된 날짜
-      const dateCell = document.createElement("div");
-      dateCell.className = "wfb-detail-cell wfb-detail-cell-date";
-      dateCell.textContent = formatFullDate(entry.modifiedMs);
-      row.appendChild(dateCell);
-
-      // 3열: 유형
-      const typeCell = document.createElement("div");
-      typeCell.className = "wfb-detail-cell wfb-detail-cell-type";
-      typeCell.textContent = formatEntryType(entry);
-      row.appendChild(typeCell);
-
-      // 4열: 크기 (폴더는 비움)
-      const sizeCell = document.createElement("div");
-      sizeCell.className = "wfb-detail-cell wfb-detail-cell-size";
-      sizeCell.textContent = entry.isDir ? "" : formatBytes(entry.size);
-      row.appendChild(sizeCell);
 
       list.appendChild(row);
     }

@@ -11,7 +11,7 @@ use crate::storage;
 // [ID 5.4] 보드 내 검색 안전 상한 -> 거대 폴더에서도 메모리 폭주 없이 1~5ms 검색 유지
 const MAX_INDEX_DEPTH: usize = 8;
 const MAX_INDEX_ENTRIES: usize = 25_000;
-const MAX_SEARCH_RESULTS: usize = 60;
+const MAX_SEARCH_RESULTS: usize = 100;
 // [ID 5.4] 디스크 캐시 보관 루트 상한 & 5초 디바운스 저장 -> SSD 쓰기 최소화 + 재시작 0ms 검색
 const MAX_CACHED_ROOTS: usize = 6;
 const CACHE_SAVE_DEBOUNCE_MS: u64 = 5_000;
@@ -238,8 +238,13 @@ impl SearchIndexState {
         self.schedule_disk_save();
     }
 
-    // [ID 5.4] 현재 탭 루트 하위 1~5ms 초고속 비동기 검색 (어제 수첩 즉시 재활용 + 락프리 스캔)
-    pub fn search(&self, root_path: &str, query: &str) -> Result<Vec<SearchHit>, String> {
+    // [ID 5.4] 현재 탭 루트 하위 1~5ms 초고속 비동기 검색 (어제 수첩 즉시 재활용 + 락프리 스캔 + 영타->한글 두벌식 보정)
+    pub fn search(
+        &self,
+        root_path: &str,
+        query: &str,
+        korean_qwerty: bool,
+    ) -> Result<Vec<SearchHit>, String> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
             return Ok(Vec::new());
@@ -274,7 +279,7 @@ impl SearchIndexState {
             arc
         };
 
-        Ok(run_query_against_index(&root_index, trimmed))
+        Ok(run_query_against_index(&root_index, trimmed, korean_qwerty))
     }
 
     // [ID 5.4] 업계 표준 180ms 배치 화이트칠 패치 -> 변경된 경로 집합만 O(k) 부분 갱신 (전체 재스캔 0회)
@@ -689,31 +694,146 @@ impl SearchIndexState {
     }
 }
 
-fn run_query_against_index(root_index: &RootIndex, trimmed: &str) -> Vec<SearchHit> {
-    let q_lower = trimmed.to_lowercase();
-    let q_chosung = extract_chosung(&q_lower);
-    let is_chosung_query = is_pure_or_mixed_chosung(&q_lower);
+struct PreparedToken {
+    lower: String,
+    chosung: String,
+    is_chosung: bool,
+    ko: Option<(String, String, bool)>,
+}
+
+fn prepare_token(raw: &str, korean_qwerty: bool) -> PreparedToken {
+    let lower = raw.to_lowercase();
+    let chosung = extract_chosung(&lower);
+    let is_chosung = is_pure_or_mixed_chosung(&lower);
+    let ko = if korean_qwerty && raw.chars().any(|c| c.is_ascii_alphabetic()) {
+        let converted = qwerty_to_hangul(raw);
+        if converted != lower && !converted.is_empty() {
+            let ko_chosung = extract_chosung(&converted);
+            let ko_is_chosung = is_pure_or_mixed_chosung(&converted);
+            Some((converted, ko_chosung, ko_is_chosung))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    PreparedToken {
+        lower,
+        chosung,
+        is_chosung,
+        ko,
+    }
+}
+
+fn score_item_for_query(
+    item: &IndexedItem,
+    rel_lower: &str,
+    q_lower: &str,
+    q_chosung: &str,
+    is_chosung_query: bool,
+    penalty: i32,
+) -> (i32, bool) {
+    let (raw, matched_in_name) = if item.name_lower == q_lower {
+        (1000, true)
+    } else if item.name_lower.starts_with(q_lower) {
+        (800, true)
+    } else if item.name_lower.contains(q_lower) {
+        (600, true)
+    } else if is_chosung_query && !q_chosung.is_empty() {
+        if item.chosung.starts_with(q_chosung) {
+            (520, true)
+        } else if item.chosung.contains(q_chosung) {
+            (420, true)
+        } else {
+            (0, false)
+        }
+    } else if rel_lower.contains(q_lower) {
+        (260, false)
+    } else {
+        (0, false)
+    };
+    if raw > 0 {
+        ((raw - penalty).max(1), matched_in_name)
+    } else {
+        (0, false)
+    }
+}
+
+fn score_item_for_token(item: &IndexedItem, rel_lower: &str, tok: &PreparedToken) -> (i32, bool) {
+    let (mut best, mut in_name) =
+        score_item_for_query(item, rel_lower, &tok.lower, &tok.chosung, tok.is_chosung, 0);
+    if let Some((ref ko_lower, ref ko_chosung, ko_is_chosung)) = tok.ko {
+        let (ko_score, ko_in_name) =
+            score_item_for_query(item, rel_lower, ko_lower, ko_chosung, ko_is_chosung, 35);
+        if ko_score > best {
+            best = ko_score;
+            in_name = ko_in_name;
+        }
+    }
+    (best, in_name)
+}
+
+// [ID 5.4 / 5.5] 공백 구분 순서 무관 다중 키워드 AND 검색 (+ 토큰별 초성·영타 두벌식 보정)
+// -> "생활 학교", "학교 생활", "2026 기재", "ㅎㄱ ㄱㅈ" 모두 "2026 학교생활기록부 기재요령"을 즉시 매칭
+fn run_query_against_index(
+    root_index: &RootIndex,
+    trimmed: &str,
+    korean_qwerty: bool,
+) -> Vec<SearchHit> {
+    let tokens: Vec<PreparedToken> = trimmed
+        .split_whitespace()
+        .map(|t| prepare_token(t, korean_qwerty))
+        .collect();
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+
+    let full_token = if tokens.len() > 1 {
+        Some(prepare_token(trimmed, korean_qwerty))
+    } else {
+        None
+    };
 
     let mut scored: Vec<(i32, &IndexedItem)> = Vec::new();
 
     for item in root_index.items.values() {
-        let mut score = 0i32;
+        let rel_lower = item.relative_path.to_lowercase();
 
-        if item.name_lower == q_lower {
-            score = 1000;
-        } else if item.name_lower.starts_with(&q_lower) {
-            score = 800;
-        } else if item.name_lower.contains(&q_lower) {
-            score = 600;
-        } else if is_chosung_query && !q_chosung.is_empty() {
-            if item.chosung.starts_with(&q_chosung) {
-                score = 520;
-            } else if item.chosung.contains(&q_chosung) {
-                score = 420;
+        let score = if tokens.len() == 1 {
+            score_item_for_token(item, &rel_lower, &tokens[0]).0
+        } else {
+            let mut sum = 0i32;
+            let mut all_matched = true;
+            let mut all_in_name = true;
+
+            for tok in &tokens {
+                let (s, in_name) = score_item_for_token(item, &rel_lower, tok);
+                if s == 0 {
+                    all_matched = false;
+                    break;
+                }
+                sum += s;
+                if !in_name {
+                    all_in_name = false;
+                }
             }
-        } else if item.relative_path.to_lowercase().contains(&q_lower) {
-            score = 260;
-        }
+
+            if !all_matched {
+                0
+            } else {
+                let mut total = sum / (tokens.len() as i32);
+                if all_in_name {
+                    total += 220;
+                }
+                if let Some(ref full) = full_token {
+                    let (full_s, _) = score_item_for_token(item, &rel_lower, full);
+                    if full_s > 0 {
+                        total = total.max(full_s + 120);
+                    }
+                }
+                total
+            }
+        };
 
         if score > 0 {
             scored.push((score, item));
@@ -869,6 +989,253 @@ fn extract_chosung(input: &str) -> String {
 
 fn is_pure_or_mixed_chosung(input: &str) -> bool {
     input.chars().any(|c| HANGUL_CHOSUNG.contains(&c))
+}
+
+// [ID 5.5] 표준 두벌식(KS X 5002) 영문 QWERTY -> 한글 조합 오토마타
+// -> 영문 상태에서 오타 입력(wnrks -> 주간, wrrq -> ㅈㄱㅂㄱ, tlfgod -> 실행) 시 지우고 다시 치지 않아도 즉시 매칭
+fn qwerty_to_hangul(input: &str) -> String {
+    #[derive(Clone, Copy)]
+    enum Jamo {
+        Consonant(u32), // 초성 인덱스 0..18
+        Vowel(u32),     // 중성 인덱스 0..20
+    }
+
+    fn map_key(ch: char) -> Option<Jamo> {
+        match ch {
+            'r' => Some(Jamo::Consonant(0)),  // ㄱ
+            'R' => Some(Jamo::Consonant(1)),  // ㄲ
+            's' | 'S' => Some(Jamo::Consonant(2)),  // ㄴ
+            'e' => Some(Jamo::Consonant(3)),  // ㄷ
+            'E' => Some(Jamo::Consonant(4)),  // ㄸ
+            'f' | 'F' => Some(Jamo::Consonant(5)),  // ㄹ
+            'a' | 'A' => Some(Jamo::Consonant(6)),  // ㅁ
+            'q' => Some(Jamo::Consonant(7)),  // ㅂ
+            'Q' => Some(Jamo::Consonant(8)),  // ㅃ
+            't' => Some(Jamo::Consonant(9)),  // ㅅ
+            'T' => Some(Jamo::Consonant(10)), // ㅆ
+            'd' | 'D' => Some(Jamo::Consonant(11)), // ㅇ
+            'w' => Some(Jamo::Consonant(12)), // ㅈ
+            'W' => Some(Jamo::Consonant(13)), // ㅉ
+            'c' | 'C' => Some(Jamo::Consonant(14)), // ㅊ
+            'z' | 'Z' => Some(Jamo::Consonant(15)), // ㅋ
+            'x' | 'X' => Some(Jamo::Consonant(16)), // ㅌ
+            'v' | 'V' => Some(Jamo::Consonant(17)), // ㅍ
+            'g' | 'G' => Some(Jamo::Consonant(18)), // ㅎ
+            'k' | 'K' => Some(Jamo::Vowel(0)),  // ㅏ
+            'o' => Some(Jamo::Vowel(1)),        // ㅐ
+            'i' | 'I' => Some(Jamo::Vowel(2)),  // ㅑ
+            'O' => Some(Jamo::Vowel(3)),        // ㅒ
+            'j' | 'J' => Some(Jamo::Vowel(4)),  // ㅓ
+            'p' => Some(Jamo::Vowel(5)),        // ㅔ
+            'u' | 'U' => Some(Jamo::Vowel(6)),  // ㅕ
+            'P' => Some(Jamo::Vowel(7)),        // ㅖ
+            'h' | 'H' => Some(Jamo::Vowel(8)),  // ㅗ
+            'y' | 'Y' => Some(Jamo::Vowel(12)), // ㅛ
+            'n' | 'N' => Some(Jamo::Vowel(13)), // ㅜ
+            'b' | 'B' => Some(Jamo::Vowel(17)), // ㅠ
+            'm' | 'M' => Some(Jamo::Vowel(18)), // ㅡ
+            'l' | 'L' => Some(Jamo::Vowel(20)), // ㅣ
+            _ => None,
+        }
+    }
+
+    fn combine_vowel(v1: u32, v2: u32) -> Option<u32> {
+        match (v1, v2) {
+            (8, 0) => Some(9),   // ㅗ + ㅏ = ㅘ
+            (8, 1) => Some(10),  // ㅗ + ㅐ = ㅙ
+            (8, 20) => Some(11), // ㅗ + ㅣ = ㅚ
+            (13, 4) => Some(14), // ㅜ + ㅓ = ㅝ
+            (13, 5) => Some(15), // ㅜ + ㅔ = ㅞ
+            (13, 20) => Some(16),// ㅜ + ㅣ = ㅟ
+            (18, 20) => Some(19),// ㅡ + ㅣ = ㅢ
+            _ => None,
+        }
+    }
+
+    // 초성 인덱스(0..18) -> 단일 종성 인덱스(1..27), ㄸ/ㅃ/ㅉ는 종성 불가
+    fn cho_to_jong(cho: u32) -> Option<u32> {
+        match cho {
+            0 => Some(1),   // ㄱ
+            1 => Some(2),   // ㄲ
+            2 => Some(4),   // ㄴ
+            3 => Some(7),   // ㄷ
+            5 => Some(8),   // ㄹ
+            6 => Some(16),  // ㅁ
+            7 => Some(17),  // ㅂ
+            9 => Some(19),  // ㅅ
+            10 => Some(20), // ㅆ
+            11 => Some(21), // ㅇ
+            12 => Some(22), // ㅈ
+            14 => Some(23), // ㅊ
+            15 => Some(24), // ㅋ
+            16 => Some(25), // ㅌ
+            17 => Some(26), // ㅍ
+            18 => Some(27), // ㅎ
+            _ => None,
+        }
+    }
+
+    fn combine_jong(j1: u32, cho2: u32) -> Option<u32> {
+        match (j1, cho2) {
+            (1, 9) => Some(3),   // ㄱ + ㅅ = ㄳ
+            (4, 12) => Some(5),  // ㄴ + ㅈ = ㄵ
+            (4, 18) => Some(6),  // ㄴ + ㅎ = ㄶ
+            (8, 0) => Some(9),   // ㄹ + ㄱ = ㄺ
+            (8, 6) => Some(10),  // ㄹ + ㅁ = ㄻ
+            (8, 7) => Some(11),  // ㄹ + ㅂ = ㄼ
+            (8, 9) => Some(12),  // ㄹ + ㅅ = ㄽ
+            (8, 16) => Some(13), // ㄹ + ㅌ = ㄾ
+            (8, 17) => Some(14), // ㄹ + ㅍ = ㄿ
+            (8, 18) => Some(15), // ㄹ + ㅎ = ㅀ
+            (17, 9) => Some(18), // ㅂ + ㅅ = ㅄ
+            _ => None,
+        }
+    }
+
+    // 종성 분리 (모음이 뒤따를 때 도깨비불 현상: (남는 종성, 다음 초성))
+    fn split_jong(jong: u32) -> (u32, u32) {
+        match jong {
+            1 => (0, 0),   // ㄱ
+            2 => (0, 1),   // ㄲ
+            3 => (1, 9),   // ㄳ -> ㄱ, ㅅ
+            4 => (0, 2),   // ㄴ
+            5 => (4, 12),  // ㄵ -> ㄴ, ㅈ
+            6 => (4, 18),  // ㄶ -> ㄴ, ㅎ
+            7 => (0, 3),   // ㄷ
+            8 => (0, 5),   // ㄹ
+            9 => (8, 0),   // ㄺ -> ㄹ, ㄱ
+            10 => (8, 6),  // ㄻ -> ㄹ, ㅁ
+            11 => (8, 7),  // ㄼ -> ㄹ, ㅂ
+            12 => (8, 9),  // ㄽ -> ㄹ, ㅅ
+            13 => (8, 16), // ㄾ -> ㄹ, ㅌ
+            14 => (8, 17), // ㄿ -> ㄹ, ㅍ
+            15 => (8, 18), // ㅀ -> ㄹ, ㅎ
+            16 => (0, 6),  // ㅁ
+            17 => (0, 7),  // ㅂ
+            18 => (17, 9), // ㅄ -> ㅂ, ㅅ
+            19 => (0, 9),  // ㅅ
+            20 => (0, 10), // ㅆ
+            21 => (0, 11), // ㅇ
+            22 => (0, 12), // ㅈ
+            23 => (0, 14), // ㅊ
+            24 => (0, 15), // ㅋ
+            25 => (0, 16), // ㅌ
+            26 => (0, 17), // ㅍ
+            27 => (0, 18), // ㅎ
+            _ => (0, 0),
+        }
+    }
+
+    const VOWEL_COMPAT: [char; 21] = [
+        'ㅏ', 'ㅐ', 'ㅑ', 'ㅒ', 'ㅓ', 'ㅔ', 'ㅕ', 'ㅖ', 'ㅗ', 'ㅘ', 'ㅙ', 'ㅚ', 'ㅛ', 'ㅜ', 'ㅝ',
+        'ㅞ', 'ㅟ', 'ㅠ', 'ㅡ', 'ㅢ', 'ㅣ',
+    ];
+
+    let mut out = String::with_capacity(input.len() * 2);
+    let mut cho: Option<u32> = None;
+    let mut jung: Option<u32> = None;
+    let mut jong: u32 = 0;
+
+    let flush = |out: &mut String, cho: &mut Option<u32>, jung: &mut Option<u32>, jong: &mut u32| {
+        match (*cho, *jung) {
+            (Some(c), Some(v)) => {
+                let code = 0xAC00 + c * 588 + v * 28 + *jong;
+                if let Some(ch) = char::from_u32(code) {
+                    out.push(ch);
+                }
+            }
+            (Some(c), None) => {
+                if let Some(&ch) = HANGUL_CHOSUNG.get(c as usize) {
+                    out.push(ch);
+                }
+            }
+            (None, Some(v)) => {
+                if let Some(&ch) = VOWEL_COMPAT.get(v as usize) {
+                    out.push(ch);
+                }
+            }
+            (None, None) => {}
+        }
+        *cho = None;
+        *jung = None;
+        *jong = 0;
+    };
+
+    for ch in input.chars() {
+        let Some(jamo) = map_key(ch) else {
+            flush(&mut out, &mut cho, &mut jung, &mut jong);
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+            continue;
+        };
+
+        match jamo {
+            Jamo::Consonant(c) => match (cho, jung, jong) {
+                (None, None, _) => {
+                    cho = Some(c);
+                }
+                (Some(_), None, _) => {
+                    flush(&mut out, &mut cho, &mut jung, &mut jong);
+                    cho = Some(c);
+                }
+                (Some(_), Some(_), 0) => {
+                    if let Some(j) = cho_to_jong(c) {
+                        jong = j;
+                    } else {
+                        flush(&mut out, &mut cho, &mut jung, &mut jong);
+                        cho = Some(c);
+                    }
+                }
+                (Some(_), Some(_), cur_j) => {
+                    if let Some(combined) = combine_jong(cur_j, c) {
+                        jong = combined;
+                    } else {
+                        flush(&mut out, &mut cho, &mut jung, &mut jong);
+                        cho = Some(c);
+                    }
+                }
+                (None, Some(_), _) => {
+                    flush(&mut out, &mut cho, &mut jung, &mut jong);
+                    cho = Some(c);
+                }
+            },
+            Jamo::Vowel(v) => match (cho, jung, jong) {
+                (None, None, _) => {
+                    jung = Some(v);
+                }
+                (Some(_), None, _) => {
+                    jung = Some(v);
+                }
+                (Some(_), Some(cur_v), 0) => {
+                    if let Some(combined) = combine_vowel(cur_v, v) {
+                        jung = Some(combined);
+                    } else {
+                        flush(&mut out, &mut cho, &mut jung, &mut jong);
+                        jung = Some(v);
+                    }
+                }
+                (Some(_), Some(_), cur_j) => {
+                    let (rem_j, next_c) = split_jong(cur_j);
+                    jong = rem_j;
+                    flush(&mut out, &mut cho, &mut jung, &mut jong);
+                    cho = Some(next_c);
+                    jung = Some(v);
+                }
+                (None, Some(cur_v), _) => {
+                    if let Some(combined) = combine_vowel(cur_v, v) {
+                        jung = Some(combined);
+                    } else {
+                        flush(&mut out, &mut cho, &mut jung, &mut jong);
+                        jung = Some(v);
+                    }
+                }
+            },
+        }
+    }
+
+    flush(&mut out, &mut cho, &mut jung, &mut jong);
+    out
 }
 
 fn is_skipped_dir(name: &str) -> bool {

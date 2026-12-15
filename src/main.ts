@@ -6,6 +6,7 @@ import {
   createFolderMemo,
   createNewFile,
   createNewFolder,
+  ensureKoreanIme,
   getBasecampInfo,
   getClipboardFiles,
   hideMainWindow,
@@ -53,6 +54,7 @@ import {
   getDetailOrderedEntries,
   getOrderedCards,
   isItemPinned,
+  resolveEffectiveLanguage,
   resolveFolderSortMode,
   resolveFolderViewMode,
 } from "./state/store";
@@ -365,6 +367,17 @@ const searchController = createSearchController({
   onHideWindow: () => {
     void hideWindowSafely();
   },
+  isKoreanMode: () => resolveEffectiveLanguage(state) === "ko",
+  onSearchFocused: () => {
+    if (resolveEffectiveLanguage(state) === "ko" && state.autoKoreanImeOnSearch) {
+      void ensureKoreanIme().catch(() => {});
+    }
+  },
+  getSearchColumns: () => state.searchColumns,
+  onUpdateSearchColumns: (columns) => {
+    state.searchColumns = columns;
+    scheduleSave(state);
+  },
   onOpenHit: (hit: SearchHit) => {
     const active = getActiveTab(state);
     if (hit.entry.isDir && active) {
@@ -604,6 +617,7 @@ function toggleFavoriteFolder(folderPath: string, labelOverride?: string): void 
   scheduleSave(state);
   showToast(`즐겨찾기 추가: ${label}`);
   renderAll();
+  void preloadSnapshotIntoCache(folderPath);
 }
 
 // [ID 4.2] 즐겨찾기 '+' 경로 직접 입력·붙여넣기 모달 (따옴표 자동 제거 + 실제 경로 검증)
@@ -664,6 +678,9 @@ function addFavoriteFoldersAt(
       : `즐겨찾기 ${toInsert.length}개 추가`,
   );
   renderAll();
+  for (const added of toInsert) {
+    void preloadSnapshotIntoCache(added.path);
+  }
 }
 
 // [ID 6.5] 폴더 이동 시 열려 있는 다른 탭·즐겨찾기 경로까지 자동 추적해 경로 깨짐 방지
@@ -721,6 +738,10 @@ async function performMoveItems(paths: string[], destDir: string): Promise<void>
     state.selectionAnchorPath = null;
     showToast(`${remaps.length}개 항목 이동됨`);
     await refreshVisibleTabs();
+    // [ID 3.3] 이동 대상 폴더가 캐시에 있으면 백그라운드에서 최신화 -> Alt+N 직후 N 전환 시 새 항목 즉시 노출
+    if (snapshotCache.has(normalizePathKey(destDir))) {
+      void preloadSnapshotIntoCache(destDir);
+    }
   } catch (err) {
     showToast(String(err));
   }
@@ -1742,6 +1763,23 @@ function openSettingsDialog(): void {
       scheduleSave(state);
       showToast(enabled ? "Esc 키로 창 숨기기 켜짐" : "Esc 키로 창 숨기기 꺼짐");
     },
+    onChangeLanguage: (lang) => {
+      state.language = lang;
+      scheduleSave(state);
+      const eff = resolveEffectiveLanguage(state);
+      showToast(
+        lang === "auto"
+          ? `언어 모드: 자동 (${eff === "ko" ? "한국어" : "English"})`
+          : lang === "ko"
+            ? "언어 모드: 한국어"
+            : "Language mode: English",
+      );
+    },
+    onToggleAutoKoreanIme: (enabled) => {
+      state.autoKoreanImeOnSearch = enabled;
+      scheduleSave(state);
+      showToast(enabled ? "검색 시 한글 IME 자동 전환 켜짐" : "검색 시 한글 IME 자동 전환 꺼짐");
+    },
     onToggleTraySuspend: async (enabled) => {
       state.traySuspendEnabled = enabled;
       scheduleSave(state);
@@ -2476,6 +2514,11 @@ function createBoardCallbacks(): FlowBoardCallbacks {
     onChangeDetailSort: (key) => {
       changeDetailSort(key);
     },
+    onUpdateDetailColumns: (columns) => {
+      state.detailColumns = columns;
+      scheduleSave(state);
+      renderAll();
+    },
   };
 }
 
@@ -2671,6 +2714,215 @@ async function goHistoryStep(tabId: string, delta: -1 | 1): Promise<void> {
 // [ID 4.10] 탭별 폴더 이동 시퀀스 -> 연타 이동 시 늦게 도착한 이전 스냅샷의 화면 덮어쓰기 차단
 const tabNavSeq = new Map<string, number>();
 
+// [ID 3.3 / 4.2] 스냅샷 LRU 메모리 캐시 -> 최대 70개 + 총 항목 40,000개 이중 상한 + 즐겨찾기 1~9번 우선 보호
+const MAX_SNAPSHOT_CACHE = 70;
+const MAX_SNAPSHOT_CACHE_ENTRIES = 40_000;
+const MAX_VISIBLE_PREFETCH_CARDS = 20;
+
+interface CachedSnapshotItem {
+  snapshot: BoardSnapshot;
+  entryCount: number;
+}
+
+const snapshotCache = new Map<string, CachedSnapshotItem>();
+let snapshotCacheTotalEntries = 0;
+const inFlightPreloads = new Set<string>();
+let visiblePrefetchSeq = 0;
+let visiblePrefetchTimer: number | null = null;
+
+function countSnapshotEntries(snapshot: BoardSnapshot): number {
+  let total = 0;
+  for (const card of snapshot.cards) {
+    total += 1 + card.items.length;
+  }
+  return total;
+}
+
+function getProtectedFavoriteKeys(): Set<string> {
+  const protectedKeys = new Set<string>();
+  for (const fav of state.favorites.slice(0, 9)) {
+    protectedKeys.add(normalizePathKey(fav.path));
+  }
+  return protectedKeys;
+}
+
+function deleteCachedSnapshot(rootPath: string): void {
+  const key = normalizePathKey(rootPath);
+  const existing = snapshotCache.get(key);
+  if (!existing) return;
+  snapshotCacheTotalEntries = Math.max(0, snapshotCacheTotalEntries - existing.entryCount);
+  snapshotCache.delete(key);
+}
+
+function getCachedSnapshot(rootPath: string): BoardSnapshot | null {
+  const key = normalizePathKey(rootPath);
+  const hit = snapshotCache.get(key);
+  if (!hit) return null;
+  // LRU 갱신: 최근 사용 키를 맨 뒤로 이동
+  snapshotCache.delete(key);
+  snapshotCache.set(key, hit);
+  return hit.snapshot;
+}
+
+function putCachedSnapshot(snapshot: BoardSnapshot): void {
+  const key = normalizePathKey(snapshot.rootPath);
+  const entryCount = countSnapshotEntries(snapshot);
+  const prev = snapshotCache.get(key);
+  if (prev) {
+    snapshotCacheTotalEntries = Math.max(0, snapshotCacheTotalEntries - prev.entryCount);
+    snapshotCache.delete(key);
+  }
+  snapshotCache.set(key, { snapshot, entryCount });
+  snapshotCacheTotalEntries += entryCount;
+
+  const protectedKeys = getProtectedFavoriteKeys();
+  while (
+    snapshotCache.size > MAX_SNAPSHOT_CACHE ||
+    (snapshotCacheTotalEntries > MAX_SNAPSHOT_CACHE_ENTRIES && snapshotCache.size > 1)
+  ) {
+    // 1순위: 즐겨찾기 1~9번이 아닌 가장 오래된 일반 폴더부터 방출 (캐시 오염 방지)
+    let victimKey: string | null = null;
+    for (const candKey of snapshotCache.keys()) {
+      if (candKey === key) continue;
+      if (!protectedKeys.has(candKey)) {
+        victimKey = candKey;
+        break;
+      }
+    }
+    // 2순위: 모든 항목이 보호 대상인데 총 항목 상한을 초과한 극단적 경우에만 가장 오래된 타 항목 방출
+    if (victimKey === null) {
+      for (const candKey of snapshotCache.keys()) {
+        if (candKey !== key) {
+          victimKey = candKey;
+          break;
+        }
+      }
+    }
+    if (victimKey === null) break;
+    const victim = snapshotCache.get(victimKey);
+    if (victim) {
+      snapshotCacheTotalEntries = Math.max(0, snapshotCacheTotalEntries - victim.entryCount);
+    }
+    snapshotCache.delete(victimKey);
+  }
+}
+
+function snapshotsEqual(a: BoardSnapshot, b: BoardSnapshot): boolean {
+  if (a.rootPath !== b.rootPath || a.rootName !== b.rootName || a.parentPath !== b.parentPath) {
+    return false;
+  }
+  if (a.cards.length !== b.cards.length) return false;
+  for (let i = 0; i < a.cards.length; i++) {
+    const ca = a.cards[i];
+    const cb = b.cards[i];
+    if (
+      ca.path !== cb.path ||
+      ca.name !== cb.name ||
+      ca.isRootFiles !== cb.isRootFiles ||
+      Boolean(ca.isMemo) !== Boolean(cb.isMemo) ||
+      ca.memoContent !== cb.memoContent ||
+      ca.memoReadOnlyReason !== cb.memoReadOnlyReason ||
+      ca.modifiedMs !== cb.modifiedMs ||
+      ca.totalCount !== cb.totalCount ||
+      ca.items.length !== cb.items.length
+    ) {
+      return false;
+    }
+    for (let j = 0; j < ca.items.length; j++) {
+      const ia = ca.items[j];
+      const ib = cb.items[j];
+      if (
+        ia.path !== ib.path ||
+        ia.name !== ib.name ||
+        ia.size !== ib.size ||
+        ia.modifiedMs !== ib.modifiedMs ||
+        ia.isDir !== ib.isDir ||
+        ia.isCloudPlaceholder !== ib.isCloudPlaceholder
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+async function preloadSnapshotIntoCache(rootPath: string): Promise<void> {
+  if (!rootPath) return;
+  const key = normalizePathKey(rootPath);
+  if (inFlightPreloads.has(key)) return;
+  inFlightPreloads.add(key);
+  try {
+    const snap = await loadBoardSnapshot(rootPath, { skipSearchWarmup: true });
+    putCachedSnapshot(snap);
+  } catch {
+    // 일시적 접근 불가/외장 드라이브 미연결 경로는 조용히 건너뜀
+  } finally {
+    inFlightPreloads.delete(key);
+  }
+}
+
+// [ID 3.3 / 4.2] 앱 시작 유휴 시 즐겨찾기 1~9번 스냅샷만 순차 1회 예열 (검색 인덱싱 생략 · UI 무차단)
+async function warmupFavoriteSnapshots(): Promise<void> {
+  const targets = state.favorites.slice(0, 9);
+  for (const fav of targets) {
+    if (snapshotCache.has(normalizePathKey(fav.path))) continue;
+    await preloadSnapshotIntoCache(fav.path);
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 40));
+  }
+}
+
+// [ID 3.3] 현재 화면에 떠 있는 1단계 폴더 카드 최대 20개 백그라운드 순차 예열 (펼쳐진 카드 우선 · 이동 시 즉시 취소)
+function scheduleVisibleCardsPrefetch(rootPath: string, snapshot: BoardSnapshot): void {
+  const mySeq = ++visiblePrefetchSeq;
+  if (visiblePrefetchTimer !== null) {
+    window.clearTimeout(visiblePrefetchTimer);
+    visiblePrefetchTimer = null;
+  }
+
+  const rootNorm = normalizePathKey(rootPath);
+  visiblePrefetchTimer = window.setTimeout(() => {
+    visiblePrefetchTimer = null;
+    void (async () => {
+      if (mySeq !== visiblePrefetchSeq) return;
+      const active = getActiveTab(state);
+      if (!active || normalizePathKey(active.rootPath) !== rootNorm) return;
+
+      const realFolders = getOrderedCards(state, rootPath, snapshot.cards).filter(
+        (c) => !c.isRootFiles && !c.isMemo,
+      );
+      if (realFolders.length === 0) return;
+
+      const expandedFirst = realFolders.filter((c) => !state.collapsedCards.has(getCardStateKey(c)));
+      const collapsedAfter = realFolders.filter((c) => state.collapsedCards.has(getCardStateKey(c)));
+      const targets = [...expandedFirst, ...collapsedAfter].slice(0, MAX_VISIBLE_PREFETCH_CARDS);
+
+      for (const card of targets) {
+        if (mySeq !== visiblePrefetchSeq) return;
+        const curActive = getActiveTab(state);
+        if (!curActive || normalizePathKey(curActive.rootPath) !== rootNorm) return;
+        if (snapshotCache.has(normalizePathKey(card.path))) continue;
+
+        await preloadSnapshotIntoCache(card.path);
+        if (mySeq !== visiblePrefetchSeq) return;
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 30));
+      }
+    })();
+  }, 400);
+}
+
+function recordTabHistory(tab: (typeof state.tabs)[number], rootPath: string, shouldRecord: boolean): void {
+  if (!shouldRecord) return;
+  const curHistPath = tab.historyIndex >= 0 ? tab.history[tab.historyIndex] : null;
+  if (!curHistPath || normalizePathKey(curHistPath) !== normalizePathKey(rootPath)) {
+    tab.history = tab.history.slice(0, tab.historyIndex + 1);
+    tab.history.push(rootPath);
+    if (tab.history.length > 100) {
+      tab.history.shift();
+    }
+    tab.historyIndex = tab.history.length - 1;
+  }
+}
+
 async function navigateTab(
   tabId: string,
   rootPath: string,
@@ -2686,6 +2938,55 @@ async function navigateTab(
   const mySeq = (tabNavSeq.get(tabId) ?? 0) + 1;
   tabNavSeq.set(tabId, mySeq);
 
+  // [ID 3.3 / 4.2] SWR 즉시 전환 -> 캐시 적중 시 0ms 화면 전환 후 백그라운드 무음 검증(변화 없으면 재렌더 0회)
+  const cached = getCachedSnapshot(rootPath);
+  if (cached) {
+    recordTabHistory(tab, rootPath, options?.recordHistory !== false);
+    tab.rootPath = rootPath;
+    tab.snapshot = cached;
+    tab.title = titleOverride ?? cached.rootName;
+    tab.loading = false;
+    tab.error = null;
+    tab.focusedCardPath = null;
+    tab.focusedItemPath = null;
+    state.selectedPaths.clear();
+    state.selectionAnchorPath = null;
+    scheduleSave(state);
+    renderAll();
+    syncDirectoryWatcher();
+    if (tab.id === state.activeTabId) {
+      scheduleVisibleCardsPrefetch(rootPath, cached);
+    }
+
+    try {
+      const fresh = await loadBoardSnapshot(rootPath);
+      putCachedSnapshot(fresh);
+      if (tabNavSeq.get(tabId) !== mySeq) return;
+
+      let hydratedNew = false;
+      if (resolveFolderViewMode(state, rootPath) === "board") {
+        hydratedNew = await hydrateExpandedSubfoldersForSnapshot(fresh);
+        if (tabNavSeq.get(tabId) !== mySeq) return;
+      }
+
+      if (!snapshotsEqual(cached, fresh) || hydratedNew) {
+        tab.snapshot = fresh;
+        tab.title = titleOverride ?? fresh.rootName;
+        renderAll();
+        syncDirectoryWatcher();
+        if (tab.id === state.activeTabId) {
+          scheduleVisibleCardsPrefetch(rootPath, fresh);
+        }
+      }
+    } catch (err) {
+      deleteCachedSnapshot(rootPath);
+      if (tabNavSeq.get(tabId) !== mySeq) return;
+      tab.error = String(err);
+      renderAll();
+    }
+    return;
+  }
+
   // [ID 4.10] 이미 스냅샷이 있는 탭은 중간 renderAll()을 건너뛰어 '이전 폴더 + 새 뷰 모드' 유령 프레임(2단계 깜빡임) 원천 제거
   const isInitialEmptyTab = !tab.snapshot;
   if (isInitialEmptyTab) {
@@ -2700,6 +3001,7 @@ async function navigateTab(
 
   try {
     const snapshot = await loadBoardSnapshot(rootPath);
+    putCachedSnapshot(snapshot);
     if (tabNavSeq.get(tabId) !== mySeq) return;
 
     // 자세히 보기 모드에서는 하위 폴더 트리를 쓰지 않으므로 보드 모드일 때만 복원해 진입 지연 최소화
@@ -2708,17 +3010,7 @@ async function navigateTab(
       if (tabNavSeq.get(tabId) !== mySeq) return;
     }
 
-    if (options?.recordHistory !== false) {
-      const curHistPath = tab.historyIndex >= 0 ? tab.history[tab.historyIndex] : null;
-      if (!curHistPath || normalizePathKey(curHistPath) !== normalizePathKey(rootPath)) {
-        tab.history = tab.history.slice(0, tab.historyIndex + 1);
-        tab.history.push(rootPath);
-        if (tab.history.length > 100) {
-          tab.history.shift();
-        }
-        tab.historyIndex = tab.history.length - 1;
-      }
-    }
+    recordTabHistory(tab, rootPath, options?.recordHistory !== false);
 
     // 경로·스냅샷·포커스를 원자적으로 일괄 교체한 뒤 단 1회만 렌더링
     tab.rootPath = rootPath;
@@ -2740,6 +3032,9 @@ async function navigateTab(
   scheduleSave(state);
   renderAll();
   syncDirectoryWatcher();
+  if (tab.id === state.activeTabId && tab.snapshot) {
+    scheduleVisibleCardsPrefetch(tab.rootPath, tab.snapshot);
+  }
 }
 
 async function refreshTabQuietly(tabId: string): Promise<void> {
@@ -2753,6 +3048,7 @@ async function refreshTabQuietly(tabId: string): Promise<void> {
 
   try {
     const snapshot = await loadBoardSnapshot(tab.rootPath);
+    putCachedSnapshot(snapshot);
     tab.snapshot = snapshot;
     tab.error = null;
 
@@ -2830,6 +3126,7 @@ async function bootstrap(): Promise<void> {
   // [ID 6.7] Pointer Events 기반 내부 드래그 엔진 바인딩 (초록 '+' 복사 커서 영구 제거 + Windows OLE 연계 대비)
   bindPointerDrag(state, {
     boardPanesEl,
+    sidebarEl,
     onReorderFolderCard: (rootPath, fromOrderKey, toOrderKey, position) => {
       reorderFolderCard(rootPath, fromOrderKey, toOrderKey, position);
     },
@@ -2899,6 +3196,26 @@ async function bootstrap(): Promise<void> {
     },
     onAddFavoriteFolders: (folders, insertIndex) => {
       addFavoriteFoldersAt(folders, insertIndex);
+    },
+    // [ID 4.2] 즐겨찾기 내부 드래그 순서 변경 -> state.favorites 재정렬 후 1~9 번호 자동 갱신·저장
+    onReorderFavorite: (fromIndex, insertIndex) => {
+      if (
+        fromIndex < 0 ||
+        fromIndex >= state.favorites.length ||
+        insertIndex === fromIndex ||
+        insertIndex === fromIndex + 1
+      ) {
+        return;
+      }
+      const [moved] = state.favorites.splice(fromIndex, 1);
+      if (!moved) return;
+      const targetIdx = Math.max(
+        0,
+        Math.min(state.favorites.length, insertIndex > fromIndex ? insertIndex - 1 : insertIndex),
+      );
+      state.favorites.splice(targetIdx, 0, moved);
+      scheduleSave(state);
+      renderAll();
     },
   });
 
@@ -3207,15 +3524,28 @@ async function bootstrap(): Promise<void> {
     onStepCarry: (direction) => stepCarryMode(direction),
     onCommitCarry: () => commitCarryMode(),
     onCancelCarry: () => cancelCarryMode(),
-    onMoveSelectedToCardIndex: (idx) => {
+    // [ID 4.2 / 5.2] 1~9 / Shift+1~9 -> 즐겨찾기 N번 폴더 즉시 이동(새 탭)
+    onNavigateFavoriteByIndex: (idx, openInNewTab) => {
+      const fav = state.favorites[idx];
+      if (!fav) return;
       const active = getActiveTab(state);
-      if (!active?.snapshot) return;
-      const ordered = getOrderedCards(state, active.rootPath, active.snapshot.cards);
-      const targetCard = ordered[idx];
-      if (!targetCard || targetCard.isMemo) return;
-      const paths = resolveActionPaths(active.focusedItemPath);
+      if (openInNewTab || !active) {
+        void openTab(fav.path, fav.label, false);
+      } else if (normalizePathKey(active.rootPath) !== normalizePathKey(fav.path)) {
+        void navigateTab(active.id, fav.path, fav.label);
+      }
+    },
+    // [ID 4.2 / 6.7] Alt+1~9 -> 선택/포커스 항목(파일·폴더 카드)을 즐겨찾기 N번 폴더로 원키 즉시 이동
+    onMoveSelectedToFavoriteIndex: (idx) => {
+      const fav = state.favorites[idx];
+      const active = getActiveTab(state);
+      if (!fav || !active) return;
+      const cardObj = active.snapshot?.cards.find((c) => c.path === active.focusedCardPath);
+      const fallback =
+        active.focusedItemPath ?? (cardObj && !cardObj.isRootFiles && !cardObj.isMemo ? cardObj.path : null);
+      const paths = resolveActionPaths(fallback);
       if (paths.length > 0) {
-        void performMoveItems(paths, targetCard.path);
+        void performMoveItems(paths, fav.path);
       }
     },
     onGoBack: () => {
@@ -3363,6 +3693,11 @@ async function bootstrap(): Promise<void> {
     }, 120);
   });
   ro.observe(boardPanesEl);
+
+  // [ID 3.3 / 4.2] 앱 시작 1.2초 후 즐겨찾기 1~9번 스냅샷 백그라운드 1회 예열 -> 첫 1~9 진입부터 0ms 전환
+  window.setTimeout(() => {
+    void warmupFavoriteSnapshots();
+  }, 1200);
 
   window.setTimeout(() => {
     void runOrphanGcIfDue(state);

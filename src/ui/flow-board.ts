@@ -22,6 +22,7 @@ import {
 import type {
   CardSizeConfig,
   CardSizePreset,
+  ColumnLayoutItem,
   DetailSortKey,
   FolderCard,
   FsEntry,
@@ -252,6 +253,7 @@ export interface FlowBoardCallbacks {
   onMemoDraftChange: (tabId: string, card: FolderCard, value: string) => void;
   onCommitEditMemo: (tabId: string, card: FolderCard, value: string) => void;
   onChangeDetailSort: (key: DetailSortKey) => void;
+  onUpdateDetailColumns: (columns: Array<ColumnLayoutItem<DetailSortKey>>) => void;
 }
 
 interface FlowColumnMetrics {

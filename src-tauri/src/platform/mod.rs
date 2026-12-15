@@ -18,6 +18,11 @@ pub trait PlatformAdapter {
     // [ID 2.4] 클라우드 플레이스홀더 감지 -> 파일 내용을 임의로 읽지 않아 강제 다운로드·프리징 차단
     fn is_cloud_placeholder(&self, path: &Path) -> bool;
 
+    // [ID 2.4 / 3.3] 이미 읽은 Metadata에서 클라우드 플레이스홀더 즉시 판별 -> 파일당 symlink_metadata 2중 호출 제거
+    fn is_cloud_placeholder_from_meta(&self, path: &Path, _meta: &std::fs::Metadata) -> bool {
+        self.is_cloud_placeholder(path)
+    }
+
     // [ID 3.4] '내 PC' 드라이브 목록 조회 (Lazy Loading: 드라이브 루트만 나열, 내부 스캔 금지)
     fn list_drives(&self) -> Vec<QuickPlace>;
 
@@ -89,6 +94,14 @@ pub fn suspend_webview(window: &tauri::WebviewWindow) {
 pub fn resume_webview(window: &tauri::WebviewWindow) {
     #[cfg(target_os = "windows")]
     windows::resume_webview(window);
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
+}
+
+// [ID 5.5] 한국어 모드 검색창 진입 시 한글 IME 자동 전환 (Windows 전용, 타 OS는 no-op)
+pub fn ensure_korean_ime(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    windows::ensure_korean_ime(window);
     #[cfg(not(target_os = "windows"))]
     let _ = window;
 }

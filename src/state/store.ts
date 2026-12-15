@@ -1,15 +1,19 @@
 import type {
+  AppLanguage,
   BasecampInfo,
   BoardSnapshot,
   CardSizeConfig,
+  ColumnLayoutItem,
   ContextMenuMode,
   DetailSortConfig,
+  DetailSortKey,
   FileSortMode,
   FolderCard,
   FolderViewMode,
   FsEntry,
   HighlightColor,
   QuickPlace,
+  SearchColumnKey,
   TabState,
   ThemeMode,
 } from "../types";
@@ -23,6 +27,42 @@ export const MIN_FLOW_COLS = 1;
 export const FLOW_SPLIT_MIN_COL_WIDTH = 160;
 export const DEFAULT_GLOBAL_HOTKEY = "Alt+Space";
 export const ROW_HEIGHT_PX = 25;
+// [ID 4.10 / 5.6] 1열 자세히 보기 & Everything식 검색 드롭다운 기본 컬럼 순서
+export const DEFAULT_DETAIL_COLUMNS: DetailSortKey[] = ["name", "modified", "type", "size"];
+export const DEFAULT_SEARCH_COLUMNS: SearchColumnKey[] = ["name", "path", "modified", "size"];
+
+export function createDefaultColumns<K extends string>(keys: readonly K[]): Array<ColumnLayoutItem<K>> {
+  return keys.map((key) => ({ key }));
+}
+
+export function normalizeColumnLayout<K extends string>(
+  raw: unknown,
+  allowedKeys: readonly K[],
+): Array<ColumnLayoutItem<K>> {
+  const allowed = new Set<string>(allowedKeys);
+  const seen = new Set<string>();
+  const out: Array<ColumnLayoutItem<K>> = [];
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const key = (item as { key?: unknown }).key;
+      const width = (item as { width?: unknown }).width;
+      if (typeof key !== "string" || !allowed.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      const safeWidth =
+        typeof width === "number" && Number.isFinite(width) && width >= 48 && width <= 800
+          ? Math.round(width)
+          : undefined;
+      out.push(safeWidth !== undefined ? { key: key as K, width: safeWidth } : { key: key as K });
+    }
+  }
+
+  for (const k of allowedKeys) {
+    if (!seen.has(k)) out.push({ key: k });
+  }
+  return out;
+}
 // [ID 6.1.1 / 4.9] 직속 파일 카드 & 폴더 메모 카드 자유 순서 배치용 가상 키 & 상태 분리 접두사
 // -> 부모 탭의 일반 폴더 카드·직속 파일 행(folder_memo.txt)과 접힘·크기·형광펜·굵게 키 충돌 방지
 export const ROOT_FILES_ORDER_KEY = "__ROOT_FILES__";
@@ -142,6 +182,9 @@ export interface AppState {
   autoFocusSearchOnSummon: boolean;
   // [ID 1.7] 취소할 상태가 없거나 빈 검색창일 때 Esc 키로 창을 트레이로 숨기기 (Everything 스타일, 기본 ON)
   escToHideWindow: boolean;
+  // [ID 5.5] 언어·입력 모드 (auto=OS 추종, ko=한국어, en=English) 및 한국어 모드 검색창 한글 IME 자동 전환
+  language: AppLanguage;
+  autoKoreanImeOnSearch: boolean;
   // [ID 6.3] 우클릭 기본 메뉴 모드 ("hybrid"=0ms 전용 메뉴 / "native"=Windows 원본 셸 메뉴)
   contextMenuMode: ContextMenuMode;
   // [ID 4.6] Flow 카드 내 5글자 압축 날짜 표시 토글
@@ -155,9 +198,11 @@ export interface AppState {
   // [ID 6.1] 파일 기본 정렬 모드 (기본값: 최근 수정순) & 폴더별 개별 정렬 오버라이드
   fileSortMode: FileSortMode;
   folderSortModes: Map<string, FileSortMode>;
-  // [ID 4.10] 폴더별 뷰 모드 기억 (기본: board, 자세히 보기 지정 폴더만 저장) & 1열 자세히 보기 컬럼 정렬
+  // [ID 4.10 / 5.6] 폴더별 뷰 모드 기억 · 자세히 보기/검색 컬럼 순서 & 폭 영속 상태
   folderViewModes: Map<string, FolderViewMode>;
   detailSort: DetailSortConfig;
+  detailColumns: Array<ColumnLayoutItem<DetailSortKey>>;
+  searchColumns: Array<ColumnLayoutItem<SearchColumnKey>>;
   // [ID 4.1.1] Flow 열 너비(px) 및 N분할 스냅 모드(원본 플러그인 [ID 6.5.108] 계승)
   columnWidth: number;
   flowSplitMode: boolean;
@@ -233,6 +278,8 @@ export function createInitialState(): AppState {
     traySuspendEnabled: false,
     autoFocusSearchOnSummon: true,
     escToHideWindow: true,
+    language: "auto",
+    autoKoreanImeOnSearch: true,
     contextMenuMode: "hybrid",
     showCompactDate: false,
     theme: "system",
@@ -242,6 +289,8 @@ export function createInitialState(): AppState {
     folderSortModes: new Map(),
     folderViewModes: new Map(),
     detailSort: { key: "modified", dir: "desc" },
+    detailColumns: createDefaultColumns(DEFAULT_DETAIL_COLUMNS),
+    searchColumns: createDefaultColumns(DEFAULT_SEARCH_COLUMNS),
     columnWidth: DEFAULT_COLUMN_WIDTH,
     flowSplitMode: true,
     flowCols: DEFAULT_FLOW_COLS,
@@ -406,6 +455,14 @@ export function flattenCardRows(state: AppState, card: FolderCard): FlatCardRow[
 
 export function cardWindowKey(tabId: string, cardPath: string): string {
   return `${tabId}::${cardPath}`;
+}
+
+// [ID 5.5] 현재 실효 언어 판별 -> 'auto'는 OS/WebView2 로케일이 한국어(ko)일 때만 한국어 모드, 그 외 외국어(en) 모드
+export function resolveEffectiveLanguage(state: AppState): "ko" | "en" {
+  if (state.language === "ko") return "ko";
+  if (state.language === "en") return "en";
+  const lang = (typeof navigator !== "undefined" ? navigator.language : "ko").toLowerCase();
+  return lang.startsWith("ko") ? "ko" : "en";
 }
 
 // [ID 4.10] 폴더별 실효 뷰 모드 조회 (미지정 폴더는 기본 Flow 보드)

@@ -16,6 +16,7 @@ const DROP_SUB_CLASSES = [
 
 export interface PointerDragActions {
   boardPanesEl: HTMLElement;
+  sidebarEl?: HTMLElement;
   onReorderFolderCard: (
     rootPath: string,
     fromOrderKey: string,
@@ -36,6 +37,8 @@ export interface PointerDragActions {
   onStartExternalDrag?: (paths: string[]) => Promise<void> | void;
   // [ID 4.2] 폴더 카드·하위폴더 -> 좌측 사이드바 즐겨찾기 영역 드래그로 지정 위치 즉시 끼워 넣기
   onAddFavoriteFolders?: (folders: Array<{ path: string; label: string }>, insertIndex: number) => void;
+  // [ID 4.2] 즐겨찾기 목록 내부 드래그 순서 변경 -> 1~9 단축키 번호 자동 재정렬
+  onReorderFavorite?: (fromIndex: number, insertIndex: number) => void;
 }
 
 type DragSource =
@@ -56,6 +59,13 @@ type DragSource =
       singlePinnedPath: string | null;
       label: string;
       isDir: boolean;
+      sourceEl: HTMLElement;
+    }
+  | {
+      kind: "favorite";
+      fromIndex: number;
+      path: string;
+      label: string;
       sourceEl: HTMLElement;
     }
   | {
@@ -90,6 +100,11 @@ type PendingDrop =
   | {
       kind: "favorite-add";
       folders: Array<{ path: string; label: string }>;
+      insertIndex: number;
+    }
+  | {
+      kind: "favorite-reorder";
+      fromIndex: number;
       insertIndex: number;
     };
 
@@ -178,6 +193,7 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
   let pendingDrop: PendingDrop | null = null;
   let suppressClickUntil = 0;
   let activePointerId: number | null = null;
+  let captureEl: HTMLElement | null = null;
   let externalHandoffActive = false;
 
   let springTimer: number | null = null;
@@ -211,13 +227,14 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     clearSpring();
     stopEdgeScroll();
     clearAllDropHighlights();
-    if (activePointerId !== null) {
+    if (activePointerId !== null && captureEl) {
       try {
-        actions.boardPanesEl.releasePointerCapture(activePointerId);
+        captureEl.releasePointerCapture(activePointerId);
       } catch {
         // 이미 해제된 포인터는 무시
       }
       activePointerId = null;
+      captureEl = null;
     }
     if (ghostEl) {
       ghostEl.remove();
@@ -321,7 +338,8 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
   ): HTMLElement => {
     const el = document.createElement("div");
     el.className = "wfb-drag-ghost";
-    const iconName: IconName = src.kind === "card" ? "folder" : src.isDir ? "folder" : "file-text";
+    const iconName: IconName =
+      src.kind === "favorite" ? "star" : src.kind === "card" ? "folder" : src.isDir ? "folder" : "file-text";
     el.appendChild(createIcon(iconName, 13));
     const text = document.createElement("span");
     text.textContent = src.label;
@@ -352,7 +370,8 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
   };
 
   const resetGhostToSource = (src: Exclude<DragSource, { kind: "marquee" }>) => {
-    const iconName: IconName = src.kind === "card" ? "folder" : src.isDir ? "folder" : "file-text";
+    const iconName: IconName =
+      src.kind === "favorite" ? "star" : src.kind === "card" ? "folder" : src.isDir ? "folder" : "file-text";
     updateGhostAppearance("default", iconName, src.label);
   };
 
@@ -420,6 +439,62 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     if (!hit) {
       clearSpring();
       resetGhostToSource(source);
+      return;
+    }
+
+    // [ID 4.2] 즐겨찾기 항목 내부 드래그 순서 변경 -> 삽입선 + 목표 단축키 번호(1~9) 실시간 미리보기
+    if (source.kind === "favorite") {
+      clearSpring();
+      const favZone = hit.closest<HTMLElement>('[data-drop-zone="favorites"]');
+      if (!favZone || !actions.onReorderFavorite) {
+        resetGhostToSource(source);
+        return;
+      }
+
+      favZone.classList.add("is-fav-drop-target");
+      const favRows = Array.from(favZone.querySelectorAll<HTMLElement>(".wfb-sidebar-item[data-fav-index]"));
+      const favRow = hit.closest<HTMLElement>(".wfb-sidebar-item[data-fav-index]");
+      let insertIndex = state.favorites.length;
+      let markerRow: HTMLElement | null = null;
+      let markerClass: "is-fav-insert-before" | "is-fav-insert-after" = "is-fav-insert-after";
+
+      if (favRow) {
+        const idx = Number(favRow.dataset.favIndex ?? "0");
+        const rect = favRow.getBoundingClientRect();
+        if (clientY < rect.top + rect.height / 2) {
+          insertIndex = idx;
+          markerRow = favRow;
+          markerClass = "is-fav-insert-before";
+        } else {
+          insertIndex = idx + 1;
+          markerRow = favRow;
+          markerClass = "is-fav-insert-after";
+        }
+      } else if (hit.closest(".wfb-sidebar-heading-row")) {
+        insertIndex = 0;
+        markerRow = favRows[0] ?? null;
+        markerClass = "is-fav-insert-before";
+      } else {
+        insertIndex = state.favorites.length;
+        markerRow = favRows[favRows.length - 1] ?? null;
+        markerClass = "is-fav-insert-after";
+      }
+
+      // 제자리(fromIndex 또는 fromIndex + 1)는 무변화이므로 삽입선 생략
+      if (insertIndex === source.fromIndex || insertIndex === source.fromIndex + 1) {
+        resetGhostToSource(source);
+        return;
+      }
+
+      if (markerRow) markerRow.classList.add(markerClass);
+      const destPos = insertIndex > source.fromIndex ? insertIndex - 1 : insertIndex;
+      const hint = destPos < 9 ? `${source.label} (${destPos + 1}번으로 이동)` : `${source.label} (순서 변경)`;
+      updateGhostAppearance("favorite", "star", hint);
+      pendingDrop = {
+        kind: "favorite-reorder",
+        fromIndex: source.fromIndex,
+        insertIndex,
+      };
       return;
     }
 
@@ -687,12 +762,37 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
     tryMoveIntoCardOrSubfolder(source.paths, source.label, cardEl, rowEl);
   };
 
+  // [ID 4.2] 좌측 사이드바 즐겨찾기 항목 포인터 드래그 시작 -> 순서 변경 + 1~9 번호 자동 갱신
+  actions.sidebarEl?.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !actions.onReorderFavorite) return;
+    const target = e.target as HTMLElement | null;
+    if (!target || target.closest("button")) return;
+    const favRow = target.closest<HTMLElement>(".wfb-sidebar-item[data-fav-index]");
+    if (!favRow) return;
+    const favIndex = Number(favRow.dataset.favIndex ?? "-1");
+    if (!Number.isInteger(favIndex) || favIndex < 0 || favIndex >= state.favorites.length) return;
+    const favItem = state.favorites[favIndex];
+
+    source = {
+      kind: "favorite",
+      fromIndex: favIndex,
+      path: favItem.path,
+      label: favItem.label,
+      sourceEl: favRow,
+    };
+    startX = e.clientX;
+    startY = e.clientY;
+    dragging = false;
+  });
+
   actions.boardPanesEl.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (!target) return;
     if (
-      target.closest("input, textarea, button, .wfb-col-resizer, .wfb-card-footer, .wfb-memo-body-wrap")
+      target.closest(
+        "input, textarea, button, .wfb-col-resizer, .wfb-card-footer, .wfb-memo-body-wrap, .wfb-detail-header",
+      )
     ) {
       return;
     }
@@ -825,8 +925,9 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
       }
       dragging = true;
       activePointerId = e.pointerId;
+      captureEl = source.kind === "favorite" && actions.sidebarEl ? actions.sidebarEl : actions.boardPanesEl;
       try {
-        actions.boardPanesEl.setPointerCapture(e.pointerId);
+        captureEl.setPointerCapture(e.pointerId);
       } catch {
         // 합성 이벤트 등 캡처 불가 시 무시
       }
@@ -979,6 +1080,8 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
       actions.onMoveItemsToFolder(drop.paths, drop.destDir);
     } else if (drop.kind === "favorite-add") {
       actions.onAddFavoriteFolders?.(drop.folders, drop.insertIndex);
+    } else if (drop.kind === "favorite-reorder") {
+      actions.onReorderFavorite?.(drop.fromIndex, drop.insertIndex);
     }
   });
 

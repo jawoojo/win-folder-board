@@ -49,7 +49,8 @@ export interface KeyboardActions {
   onStepCarry?: (direction: CarryDirection) => void;
   onCommitCarry: () => void;
   onCancelCarry: () => void;
-  onMoveSelectedToCardIndex: (idx: number) => void;
+  onMoveSelectedToFavoriteIndex: (idx: number) => void;
+  onNavigateFavoriteByIndex: (idx: number, openInNewTab: boolean) => void;
   onGoBack: () => void;
   onGoForward: () => void;
   onGoParent: () => void;
@@ -396,6 +397,18 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
       actions.onSwitchTabByIndex(Number(e.code.slice(5)) - 1);
       return;
     }
+    // [ID 4.2 / 5.2] 1~9 -> N번째 즐겨찾기 폴더 즉시 이동 (Shift+1~9: 새 탭, 빈 폴더·자세히 보기·사이드바 접힘 공용)
+    if (!mod && !e.altKey && /^Digit[1-9]$/.test(e.code)) {
+      e.preventDefault();
+      actions.onNavigateFavoriteByIndex(Number(e.code.slice(5)) - 1, e.shiftKey);
+      return;
+    }
+    // [ID 4.2 / 6.7] Alt + 1~9 -> 선택/포커스 항목을 N번째 즐겨찾기 폴더로 원키 즉시 이동 (보드·자세히 보기 공용)
+    if (!mod && e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+      e.preventDefault();
+      actions.onMoveSelectedToFavoriteIndex(Number(e.code.slice(5)) - 1);
+      return;
+    }
     if (e.code === "F5" || (mod && e.code === "KeyR")) {
       e.preventDefault();
       actions.onRefresh();
@@ -473,13 +486,6 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
         e.preventDefault();
         actions.onStartRename(targetPath);
       }
-      return;
-    }
-
-    // [ID 6.7] Alt + 1~9 -> 선택/포커스 항목을 N번째 카드로 원키 즉시 이동
-    if (!mod && e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
-      e.preventDefault();
-      actions.onMoveSelectedToCardIndex(Number(e.code.slice(5)) - 1);
       return;
     }
 
@@ -679,17 +685,6 @@ export function bindKeyboardNavigation(state: AppState, actions: KeyboardActions
         }
         e.preventDefault();
         actions.onToggleBoldTarget(targetPath);
-      }
-      return;
-    }
-
-    // [ID 5.2] 1~9 숫자 키 -> N번째 카드로 즉시 점프
-    if (!mod && !e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
-      const idx = Number(e.code.slice(5)) - 1;
-      const cardEl = cards[idx];
-      if (cardEl) {
-        e.preventDefault();
-        setFocus(state, tab, focusCardFirstMeaningfulTarget(cardEl), actions);
       }
       return;
     }

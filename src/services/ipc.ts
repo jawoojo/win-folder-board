@@ -31,7 +31,10 @@ export async function getBasecampInfo(): Promise<BasecampInfo> {
   return invoke<BasecampInfo>("get_basecamp_info");
 }
 
-export async function loadBoardSnapshot(rootPath: string): Promise<BoardSnapshot> {
+export async function loadBoardSnapshot(
+  rootPath: string,
+  options?: { skipSearchWarmup?: boolean },
+): Promise<BoardSnapshot> {
   if (!isTauriRuntime()) {
     return {
       rootPath,
@@ -70,7 +73,10 @@ export async function loadBoardSnapshot(rootPath: string): Promise<BoardSnapshot
       ],
     };
   }
-  return invoke<BoardSnapshot>("load_board_snapshot", { rootPath });
+  return invoke<BoardSnapshot>("load_board_snapshot", {
+    rootPath,
+    skipSearchWarmup: options?.skipSearchWarmup ?? false,
+  });
 }
 
 export async function readFolderChildren(folderPath: string): Promise<FsEntry[]> {
@@ -213,10 +219,20 @@ export async function findMissingPaths(paths: string[]): Promise<string[]> {
   return invoke<string[]>("find_missing_paths", { paths });
 }
 
-// [ID 5.4] 현재 탭 루트 하위 1~5ms 초고속 검색 (부분일치 + 한글 초성 매칭)
-export async function searchInBoard(rootPath: string, query: string): Promise<SearchHit[]> {
+// [ID 5.4 / 5.5] 현재 탭 루트 하위 1~5ms 초고속 검색 (부분일치 + 한글 초성 + 한국어 모드 영타 두벌식 보정)
+export async function searchInBoard(
+  rootPath: string,
+  query: string,
+  koreanQwerty = true,
+): Promise<SearchHit[]> {
   if (!isTauriRuntime() || !query.trim()) return [];
-  return invoke<SearchHit[]>("search_in_board", { rootPath, query });
+  return invoke<SearchHit[]>("search_in_board", { rootPath, query, koreanQwerty });
+}
+
+// [ID 5.5] 한국어 모드 검색창 진입 시 Windows IME를 한글 모드로 안전 전환
+export async function ensureKoreanIme(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("ensure_korean_ime");
 }
 
 // [ID 6.5] 새 파일 생성

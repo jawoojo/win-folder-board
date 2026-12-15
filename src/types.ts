@@ -69,16 +69,28 @@ export type FolderOneShotSort = "name-asc" | "name-desc" | "count-desc" | "modif
 // [ID 4.8] 테마 모드 (시스템 OS 추종 / 라이트 / 다크)
 export type ThemeMode = "system" | "light" | "dark";
 
+// [ID 5.5] 앱 언어·검색 입력 모드 (자동=OS 언어 감지 / 한국어=한글 IME·초성·영타 보정 / English=영문 기본)
+export type AppLanguage = "auto" | "ko" | "en";
+
 // [ID 6.3] 우클릭 컨텍스트 메뉴 기본 동작 (하이브리드 0ms 전용 메뉴 vs Windows 원본 셸 메뉴)
 export type ContextMenuMode = "hybrid" | "native";
 
-// [ID 4.10] 폴더별 뷰 모드 (2D Flow 보드 vs 1열 자세히 보기) 및 자세히 보기 컬럼 정렬 설정
+// [ID 4.10] 폴더별 뷰 모드 (2D Flow 보드 vs 1열 자세히 보기) 및 자세히 보기·검색 컬럼 설정
 export type FolderViewMode = "board" | "detail";
 export type DetailSortKey = "name" | "modified" | "type" | "size";
+export type SearchColumnKey = "name" | "path" | "modified" | "size";
 export type SortDirection = "asc" | "desc";
 export interface DetailSortConfig {
   key: DetailSortKey;
   dir: SortDirection;
+}
+export interface SearchSortConfig {
+  key: SearchColumnKey;
+  dir: SortDirection;
+}
+export interface ColumnLayoutItem<K extends string = string> {
+  key: K;
+  width?: number;
 }
 
 // [ID 7.1] state.json 영속 스키마 (완전 비파괴 로컬 메타데이터)
@@ -100,6 +112,8 @@ export interface PersistedState {
   traySuspendEnabled?: boolean;
   autoFocusSearchOnSummon?: boolean;
   escToHideWindow?: boolean;
+  language?: AppLanguage;
+  autoKoreanImeOnSearch?: boolean;
   pinnedTabOpensNewTab?: boolean;
   contextMenuMode?: ContextMenuMode;
   sidebarOpen: boolean;
@@ -113,6 +127,8 @@ export interface PersistedState {
   folderSortModes?: Record<string, FileSortMode>;
   folderViewModes?: Record<string, FolderViewMode>;
   detailSort?: DetailSortConfig;
+  detailColumns?: Array<ColumnLayoutItem<DetailSortKey>>;
+  searchColumns?: Array<ColumnLayoutItem<SearchColumnKey>>;
   cardSizes: Record<string, CardSizeConfig>;
   collapsedCards: string[];
   expandedSubfolders?: string[];
