@@ -35,8 +35,11 @@ export interface PointerDragActions {
   ) => void;
   // [ID 2.3] Windows 전용: 커서가 앱 창 경계를 벗어날 때 OLE DoDragDrop으로 즉시 핸드오프
   onStartExternalDrag?: (paths: string[]) => Promise<void> | void;
-  // [ID 4.2] 폴더 카드·하위폴더 -> 좌측 사이드바 즐겨찾기 영역 드래그로 지정 위치 즉시 끼워 넣기
-  onAddFavoriteFolders?: (folders: Array<{ path: string; label: string }>, insertIndex: number) => void;
+  // [ID 4.2] 폴더 카드·하위폴더·파일 -> 좌측 사이드바 즐겨찾기 영역 드래그로 지정 위치 즉시 끼워 넣기
+  onAddFavoriteFolders?: (
+    items: Array<{ path: string; label: string; isFile?: boolean }>,
+    insertIndex: number,
+  ) => void;
   // [ID 4.2] 즐겨찾기 목록 내부 드래그 순서 변경 -> 1~9 단축키 번호 자동 재정렬
   onReorderFavorite?: (fromIndex: number, insertIndex: number) => void;
 }
@@ -54,7 +57,7 @@ type DragSource =
   | {
       kind: "file";
       paths: string[];
-      folderItems: Array<{ path: string; label: string }>;
+      favoriteItems: Array<{ path: string; label: string; isFile: boolean }>;
       singlePinnedParent: string | null;
       singlePinnedPath: string | null;
       label: string;
@@ -99,7 +102,7 @@ type PendingDrop =
     }
   | {
       kind: "favorite-add";
-      folders: Array<{ path: string; label: string }>;
+      folders: Array<{ path: string; label: string; isFile?: boolean }>;
       insertIndex: number;
     }
   | {
@@ -498,18 +501,18 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
       return;
     }
 
-    // [ID 4.2] 좌측 사이드바 즐겨찾기 드롭 존 -> 폴더 카드·하위폴더를 원하는 위치에 바로 끼워 넣기
+    // [ID 4.2] 좌측 사이드바 즐겨찾기 드롭 존 -> 폴더 카드·하위폴더·파일을 원하는 위치에 바로 끼워 넣기
     const favZone = hit.closest<HTMLElement>('[data-drop-zone="favorites"]');
     if (favZone && actions.onAddFavoriteFolders) {
-      const candidateFolders =
+      const candidateItems: Array<{ path: string; label: string; isFile?: boolean }> =
         source.kind === "card"
           ? source.isRealFolder
-            ? [{ path: source.cardPath, label: source.label }]
+            ? [{ path: source.cardPath, label: source.label, isFile: false }]
             : []
-          : source.folderItems;
+          : source.favoriteItems;
 
       clearSpring();
-      if (candidateFolders.length > 0) {
+      if (candidateItems.length > 0) {
         favZone.classList.add("is-fav-drop-target");
         const favRows = Array.from(favZone.querySelectorAll<HTMLElement>(".wfb-sidebar-item[data-fav-index]"));
         const favRow = hit.closest<HTMLElement>(".wfb-sidebar-item[data-fav-index]");
@@ -535,19 +538,19 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
         }
 
         const existingSet = new Set(state.favorites.map((f) => normalizePathCompare(f.path)));
-        const newCount = candidateFolders.filter((f) => !existingSet.has(normalizePathCompare(f.path))).length;
+        const newCount = candidateItems.filter((f) => !existingSet.has(normalizePathCompare(f.path))).length;
         if (newCount === 0) {
           updateGhostAppearance("favorite", "star", "이미 즐겨찾기에 있음");
         } else {
           const ghostText =
-            candidateFolders.length === 1
-              ? `즐겨찾기 추가: ${candidateFolders[0].label}`
+            candidateItems.length === 1
+              ? `즐겨찾기 추가: ${candidateItems[0].label}`
               : `즐겨찾기 ${newCount}개 추가`;
           updateGhostAppearance("favorite", "star", ghostText);
         }
         pendingDrop = {
           kind: "favorite-add",
-          folders: candidateFolders,
+          folders: candidateItems,
           insertIndex,
         };
       } else {
@@ -816,7 +819,7 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
       // [ID 6.6] 여러 폴더 카드가 다중 선택된 상태에서 헤더를 드래그 -> 일괄 이동 · 즐겨찾기 일괄 추가 · 외부 OLE 드래그
       if (isRealFolder && state.selectedPaths.size > 1 && state.selectedPaths.has(cardPath)) {
         const paths = Array.from(state.selectedPaths);
-        const folderItems: Array<{ path: string; label: string }> = [];
+        const favoriteItems: Array<{ path: string; label: string; isFile: boolean }> = [];
         let allDirs = true;
         for (const p of paths) {
           const matchedCard = paneEl.querySelector<HTMLElement>(
@@ -827,23 +830,28 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
             matchedCard.dataset.isRootFiles !== "1" &&
             matchedCard.dataset.isMemo !== "1"
           ) {
-            folderItems.push({ path: p, label: matchedCard.dataset.cardName ?? "폴더" });
+            favoriteItems.push({ path: p, label: matchedCard.dataset.cardName ?? "폴더", isFile: false });
             continue;
           }
           const matchedRow = paneEl.querySelector<HTMLElement>(
             `.wfb-row[data-item-path="${CSS.escape(p)}"]`,
           );
-          if (matchedRow?.dataset.isDir === "1") {
-            folderItems.push({ path: p, label: matchedRow.dataset.itemName ?? "폴더" });
+          if (matchedRow) {
+            const rowIsDir = matchedRow.dataset.isDir === "1";
+            if (!rowIsDir) allDirs = false;
+            favoriteItems.push({
+              path: p,
+              label: matchedRow.dataset.itemName ?? (rowIsDir ? "폴더" : "파일"),
+              isFile: !rowIsDir,
+            });
           } else {
             allDirs = false;
-            break;
           }
         }
         source = {
           kind: "file",
           paths,
-          folderItems: allDirs ? folderItems : [],
+          favoriteItems,
           singlePinnedParent: null,
           singlePinnedPath: null,
           label: allDirs ? `${paths.length}개 폴더 이동` : `${paths.length}개 항목 이동`,
@@ -873,25 +881,26 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
           : [itemPath];
       const pinned = rowEl.classList.contains("is-pinned");
 
-      // [ID 4.2] 드래그 항목이 전부 폴더일 때만 사이드바 즐겨찾기 드롭 허용 (파일 혼입 시 차단)
-      const folderItems: Array<{ path: string; label: string }> = [];
-      let allDirs = true;
+      // [ID 4.2] 폴더·파일 모두 좌측 사이드바 즐겨찾기 드래그 등록 허용 (파일은 클릭/1~9 즉시 실행)
+      const favoriteItems: Array<{ path: string; label: string; isFile: boolean }> = [];
       for (const p of paths) {
         const matchedRow = paneEl.querySelector<HTMLElement>(
           `.wfb-row[data-item-path="${CSS.escape(p)}"]`,
         );
-        if (matchedRow?.dataset.isDir === "1") {
-          folderItems.push({ path: p, label: matchedRow.dataset.itemName ?? itemName });
-        } else {
-          allDirs = false;
-          break;
+        if (matchedRow) {
+          const rowIsDir = matchedRow.dataset.isDir === "1";
+          favoriteItems.push({
+            path: p,
+            label: matchedRow.dataset.itemName ?? itemName,
+            isFile: !rowIsDir,
+          });
         }
       }
 
       source = {
         kind: "file",
         paths,
-        folderItems: allDirs ? folderItems : [],
+        favoriteItems,
         singlePinnedParent: pinned && paths.length === 1 ? parentPath : null,
         singlePinnedPath: pinned && paths.length === 1 ? itemPath : null,
         label: paths.length > 1 ? `${paths.length}개 항목 이동` : itemName,
@@ -1037,7 +1046,7 @@ export function bindPointerDrag(state: AppState, actions: PointerDragActions): {
         e.clientY >= window.innerHeight - margin;
       if (outside) {
         const nearSidebarFav =
-          source.folderItems.length > 0 &&
+          source.favoriteItems.length > 0 &&
           Boolean(document.elementFromPoint(Math.max(4, e.clientX), e.clientY)?.closest('[data-drop-zone="favorites"]'));
         if (!nearSidebarFav) {
           triggerExternalHandoff(source.paths);

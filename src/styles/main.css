@@ -586,6 +586,11 @@ body.is-row-resizing {
 
 .wfb-sidebar-item .wfb-svg-icon {
   color: var(--icon-muted);
+  flex-shrink: 0;
+}
+
+.wfb-sidebar-file-icon {
+  flex-shrink: 0;
 }
 
 .wfb-sidebar-item:hover {

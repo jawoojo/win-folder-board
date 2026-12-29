@@ -36,6 +36,8 @@ export interface QuickPlace {
   label: string;
   path: string;
   kind: "favorite" | "drive" | "trash";
+  // [ID 4.2] true면 즐겨찾기 파일(클릭/1~9 즉시 실행, Shift+1~9/Ctrl+클릭 상위 폴더 이동)
+  isFile?: boolean;
 }
 
 export interface BasecampInfo {

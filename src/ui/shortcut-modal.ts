@@ -11,7 +11,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: "↑ ↓ ← →", desc: "항목 · 카드 · 인접 열 이동 (양 끝 열 정지)" },
       { keys: "Tab / Shift+Tab", desc: "다음 · 이전 카드 순차 이동" },
-      { keys: "1 ~ 9", desc: "즐겨찾기 1~9번 폴더 즉시 이동 (Shift: 새 탭)" },
+      { keys: "1 ~ 9", desc: "즐겨찾기 1~9번 폴더 이동 / 파일 즉시 실행 (Shift: 새 탭 · 위치)" },
       { keys: "Ctrl/⌘ + ←/→", desc: "첫 번째 · 마지막 카드로 점프" },
       { keys: "Ctrl/⌘ + ↑/↓", desc: "현재 카드 맨 위 · 맨 아래로 점프" },
       { keys: "PgUp/Dn · U/D", desc: "현재 카드 15줄씩 빠른 이동" },
@@ -28,7 +28,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: "Alt + 1 ~ 9", desc: "선택 항목을 즐겨찾기 1~9번 폴더로 즉시 이동" },
       { keys: "Shift + ↑↓←→", desc: "범위 다중 선택 (폴더 카드 · 파일, Ctrl/⌘+클릭 개별)" },
-      { keys: "Ctrl/⌘ + A", desc: "현재 카드 전체 선택" },
+      { keys: "Ctrl/⌘ + A", desc: "선택 항목이 속한 폴더 내부 전체 선택" },
       { keys: "Ctrl/⌘ + C/X/V", desc: "복사 · 잘라내기 · 붙여넣기" },
       { keys: "N / Shift+N", desc: "포커스 폴더에 새 파일 / 새 폴더 생성" },
       { keys: "F2 / R", desc: "제자리 인라인 이름 바꾸기" },

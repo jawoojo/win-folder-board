@@ -3,12 +3,21 @@ import { getActiveTab } from "../state/store";
 import type { QuickPlace } from "../types";
 import type { IconName } from "./icons";
 import { createIcon } from "./icons";
+import { createNativeEntryIcon } from "./native-icons";
 
 export interface SidebarCallbacks {
   onNavigate: (path: string, label: string, openInNewTab: boolean) => void;
+  onOpenFavoriteFile: (path: string, revealInNewTab: boolean) => void;
+  onFavoriteContextMenu?: (e: MouseEvent, item: QuickPlace) => void;
   onOpenAddFavoriteMenu: (anchorEl: HTMLElement) => void;
   onRemoveFavorite: (path: string) => void;
   onOpenRecycleBin: () => void;
+}
+
+function extractFileExt(path: string): string | null {
+  const base = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+  const dot = base.lastIndexOf(".");
+  return dot > 0 && dot < base.length - 1 ? base.slice(dot + 1).toLowerCase() : null;
 }
 
 // [ID 4.2] 좌측 접이식 베이스캠프 사이드바 (1px Lucide SVG · 즐겨찾기 · 내 PC · 휴지통)
@@ -37,7 +46,7 @@ export function renderSidebar(container: HTMLElement, state: AppState, cb: Sideb
   const addFavBtn = document.createElement("button");
   addFavBtn.type = "button";
   addFavBtn.className = "wfb-sidebar-add-btn";
-  addFavBtn.title = "즐겨찾기 폴더 추가 (현재 폴더 또는 경로 직접 입력)";
+  addFavBtn.title = "즐겨찾기 추가 (현재 폴더 또는 폴더·파일 경로 직접 입력)";
   addFavBtn.appendChild(createIcon("plus", 13));
   addFavBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -90,17 +99,38 @@ function createPlaceRow(
   favIndex?: number,
 ): HTMLElement {
   const row = document.createElement("div");
-  row.className = `wfb-sidebar-item${activePath === item.path ? " is-active" : ""}`;
+  const isFile = Boolean(item.isFile);
+  row.className = `wfb-sidebar-item${!isFile && activePath === item.path ? " is-active" : ""}`;
   const shortcutNum = removable && typeof favIndex === "number" && favIndex < 9 ? favIndex + 1 : null;
-  row.title = shortcutNum
-    ? `${item.path} (단축키 ${shortcutNum} · Shift+${shortcutNum} 새 탭 · Alt+${shortcutNum} 항목 이동)`
-    : `${item.path} (Ctrl+클릭 또는 휠 클릭: 새 탭)`;
+  if (isFile) {
+    row.title = shortcutNum
+      ? `${item.path} (클릭/${shortcutNum}: 바로 실행 · Ctrl+클릭/Shift+${shortcutNum}: 위치 열기 · 우클릭: 메뉴)`
+      : `${item.path} (클릭: 바로 실행 · Ctrl+클릭: 위치 열기 · 우클릭: 메뉴)`;
+  } else {
+    row.title = shortcutNum
+      ? `${item.path} (단축키 ${shortcutNum} · Shift+${shortcutNum} 새 탭 · Alt+${shortcutNum} 항목 이동)`
+      : `${item.path} (Ctrl+클릭 또는 휠 클릭: 새 탭)`;
+  }
   if (typeof favIndex === "number") {
     row.dataset.favIndex = String(favIndex);
     row.dataset.favPath = item.path;
   }
 
-  row.appendChild(createIcon(iconName, 14));
+  // [ID 4.2] 파일 즐겨찾기는 Windows 원본 셸 아이콘으로 폴더(별)와 즉각 시각 구분
+  if (isFile) {
+    row.appendChild(
+      createNativeEntryIcon({
+        path: item.path,
+        isDir: false,
+        extension: extractFileExt(item.path),
+        isCloudPlaceholder: false,
+        size: 14,
+        className: "wfb-sidebar-file-icon",
+      }),
+    );
+  } else {
+    row.appendChild(createIcon(iconName, 14));
+  }
 
   const text = document.createElement("span");
   text.className = "wfb-sidebar-label";
@@ -108,14 +138,29 @@ function createPlaceRow(
   row.appendChild(text);
 
   row.addEventListener("click", (e) => {
-    cb.onNavigate(item.path, item.label, e.ctrlKey || e.metaKey);
+    if (isFile) {
+      cb.onOpenFavoriteFile(item.path, e.ctrlKey || e.metaKey);
+    } else {
+      cb.onNavigate(item.path, item.label, e.ctrlKey || e.metaKey);
+    }
   });
   row.addEventListener("mousedown", (e) => {
     if (e.button === 1) {
       e.preventDefault();
-      cb.onNavigate(item.path, item.label, true);
+      if (isFile) {
+        cb.onOpenFavoriteFile(item.path, true);
+      } else {
+        cb.onNavigate(item.path, item.label, true);
+      }
     }
   });
+  if (removable && cb.onFavoriteContextMenu) {
+    row.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      cb.onFavoriteContextMenu?.(e, item);
+    });
+  }
 
   if (removable) {
     // [ID 4.2] 우측 슬롯에 1~9 단축키 번호와 호버 시 제거(×) 버튼을 겹쳐 배치 -> 호버 시 레이아웃 흔들림 방지

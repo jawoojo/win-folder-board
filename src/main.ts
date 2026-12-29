@@ -354,11 +354,11 @@ async function hideWindowSafely(): Promise<void> {
   await hideMainWindow();
 }
 
-// [ID 5.4] 내 작업공간 전체 검색용 추가 루트 수집 (즐겨찾기 + 설정에서 추가한 폴더)
+// [ID 5.4] 내 작업공간 전체 검색용 추가 루트 수집 (폴더 즐겨찾기 + 설정에서 추가한 폴더, 파일 즐겨찾기 제외)
 function collectWorkspaceSearchRoots(): string[] {
   const out: string[] = [];
   for (const fav of state.favorites) {
-    if (fav.path) out.push(fav.path);
+    if (fav.path && !fav.isFile) out.push(fav.path);
   }
   for (const extra of state.extraSearchRoots) {
     if (extra) out.push(extra);
@@ -649,9 +649,9 @@ function isFavoriteFolder(folderPath: string): boolean {
   return state.favorites.some((f) => normalizePathKey(f.path) === norm);
 }
 
-// [ID 4.2] 즐겨찾기 폴더 추가/제거 토글 (Windows 대소문자·슬래시 정규화로 중복 등록 차단)
-function toggleFavoriteFolder(folderPath: string, labelOverride?: string): void {
-  const norm = normalizePathKey(folderPath);
+// [ID 4.2] 즐겨찾기 폴더·파일 추가/제거 토글 (Windows 대소문자·슬래시 정규화로 중복 등록 차단)
+function toggleFavoriteFolder(itemPath: string, labelOverride?: string, isFile = false): void {
+  const norm = normalizePathKey(itemPath);
   const existingIdx = state.favorites.findIndex((f) => normalizePathKey(f.path) === norm);
   if (existingIdx !== -1) {
     const removed = state.favorites[existingIdx];
@@ -659,37 +659,44 @@ function toggleFavoriteFolder(folderPath: string, labelOverride?: string): void 
     scheduleSave(state);
     showToast(`즐겨찾기에서 제거: ${removed.label}`);
     renderAll();
-    void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
+    if (!removed.isFile) {
+      void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
+    }
     return;
   }
-  const label = labelOverride?.trim() || getFolderDisplayName(folderPath);
+  const label = labelOverride?.trim() || getFolderDisplayName(itemPath);
   state.favorites.push({
     id: `fav-${Date.now()}`,
     label,
-    path: folderPath,
+    path: itemPath,
     kind: "favorite",
+    ...(isFile ? { isFile: true } : {}),
   });
   scheduleSave(state);
   showToast(`즐겨찾기 추가: ${label}`);
   renderAll();
-  void preloadSnapshotIntoCache(folderPath);
-  void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
+  if (!isFile) {
+    void preloadSnapshotIntoCache(itemPath);
+    void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
+  }
 }
 
-// [ID 4.2] 즐겨찾기 '+' 경로 직접 입력·붙여넣기 모달 (따옴표 자동 제거 + 실제 경로 검증)
+// [ID 4.2] 즐겨찾기 '+' 경로 직접 입력·붙여넣기 모달 (폴더·파일 모두 지원, 따옴표 자동 제거 + 실제 경로 검증)
 function promptAddFavoriteByPath(): void {
   openNamePromptModal({
-    title: "즐겨찾기에 폴더 추가",
-    placeholder: "폴더 경로를 입력하거나 붙여넣으세요 (예: C:\\Users\\...\\업무)",
+    title: "즐겨찾기에 폴더·파일 추가",
+    placeholder: "폴더 또는 파일 경로 입력 (예: C:\\Users\\...\\업무 또는 ...\\보고서.xlsx)",
     confirmLabel: "추가",
     onConfirm: async (raw) => {
       try {
         const resolved = await resolveNavigationPath(raw);
-        if (isFavoriteFolder(resolved.dirPath)) {
-          showToast("이미 즐겨찾기에 등록된 폴더입니다");
+        const targetPath = resolved.focusItemPath ?? resolved.dirPath;
+        const isFile = Boolean(resolved.focusItemPath);
+        if (isFavoriteFolder(targetPath)) {
+          showToast("이미 즐겨찾기에 등록된 항목입니다");
           return;
         }
-        toggleFavoriteFolder(resolved.dirPath);
+        toggleFavoriteFolder(targetPath, undefined, isFile);
       } catch (err) {
         showToast(String(err));
       }
@@ -697,14 +704,14 @@ function promptAddFavoriteByPath(): void {
   });
 }
 
-// [ID 4.2] 보드 드래그 -> 좌측 사이드바 즐겨찾기 지정 위치 즉시 끼워 넣기 (중복 시 제거하지 않고 안전 안내)
+// [ID 4.2] 보드 드래그 -> 좌측 사이드바 즐겨찾기 지정 위치 즉시 끼워 넣기 (폴더·파일 공용, 중복 시 안전 안내)
 function addFavoriteFoldersAt(
-  folders: Array<{ path: string; label: string }>,
+  folders: Array<{ path: string; label: string; isFile?: boolean }>,
   insertIndex: number,
 ): void {
   if (folders.length === 0) return;
   const existingNorms = new Set(state.favorites.map((f) => normalizePathKey(f.path)));
-  const toInsert: Array<{ id: string; label: string; path: string; kind: "favorite" }> = [];
+  const toInsert: Array<{ id: string; label: string; path: string; kind: "favorite"; isFile?: boolean }> = [];
   const baseTs = Date.now();
 
   for (let i = 0; i < folders.length; i++) {
@@ -717,11 +724,12 @@ function addFavoriteFoldersAt(
       label: f.label.trim() || getFolderDisplayName(f.path),
       path: f.path,
       kind: "favorite",
+      ...(f.isFile ? { isFile: true } : {}),
     });
   }
 
   if (toInsert.length === 0) {
-    showToast("이미 즐겨찾기에 등록된 폴더입니다");
+    showToast("이미 즐겨찾기에 등록된 항목입니다");
     return;
   }
 
@@ -734,10 +742,42 @@ function addFavoriteFoldersAt(
       : `즐겨찾기 ${toInsert.length}개 추가`,
   );
   renderAll();
+  let addedAnyDir = false;
   for (const added of toInsert) {
-    void preloadSnapshotIntoCache(added.path);
+    if (!added.isFile) {
+      addedAnyDir = true;
+      void preloadSnapshotIntoCache(added.path);
+    }
   }
-  void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
+  if (addedAnyDir) {
+    void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
+  }
+}
+
+// [ID 4.2] 즐겨찾기 파일이 들어 있는 상위 폴더로 이동(또는 새 탭) 후 해당 파일 포커스
+async function openFileLocationInBoard(filePath: string, openInNewTab: boolean): Promise<void> {
+  const parentDir = getParentDir(filePath);
+  if (!parentDir) return;
+  const active = getActiveTab(state);
+  let targetTabId: string;
+  if (openInNewTab || !active) {
+    const tab = createTab(parentDir, getFolderDisplayName(parentDir), false);
+    state.tabs.push(tab);
+    state.activeTabId = tab.id;
+    targetTabId = tab.id;
+  } else {
+    targetTabId = active.id;
+  }
+  await navigateTab(targetTabId, parentDir);
+  const tab = state.tabs.find((t) => t.id === targetTabId);
+  if (!tab?.snapshot) return;
+  const isDetail = resolveFolderViewMode(state, tab.rootPath) === "detail";
+  const rootCard = tab.snapshot.cards.find((c) => c.isRootFiles);
+  tab.focusedCardPath = isDetail ? tab.rootPath : (rootCard?.path ?? tab.rootPath);
+  tab.focusedItemPath = filePath;
+  state.inspectedEntry = findEntryByPath(state, tab, filePath);
+  renderAll();
+  applyFocusDom(boardPanesEl, tab, true);
 }
 
 // [ID 6.5] 폴더 이동 시 열려 있는 다른 탭·즐겨찾기 경로까지 자동 추적해 경로 깨짐 방지
@@ -1437,12 +1477,12 @@ function handleContextMenu(e: MouseEvent, target: ContextMenuTarget): void {
       icon: "external-link",
       onSelect: () => void revealItem(entry.path),
     });
-    if (entry.isDir) {
+    if (actionPaths.length === 1) {
       const fav = isFavoriteFolder(entry.path);
       items.push({
         label: fav ? "즐겨찾기에서 제거" : "즐겨찾기에 추가",
         icon: "star",
-        onSelect: () => toggleFavoriteFolder(entry.path, entry.name),
+        onSelect: () => toggleFavoriteFolder(entry.path, entry.name, !entry.isDir),
       });
     }
     items.push({ separator: true });
@@ -2109,7 +2149,9 @@ function renderToolbar(): void {
   upBtn.appendChild(createIcon("arrow-up", 15));
   upBtn.addEventListener("click", () => {
     const parent = active?.snapshot?.parentPath;
-    if (active && parent) void navigateTab(active.id, parent);
+    if (active && parent) {
+      void navigateTab(active.id, parent, undefined, { focusChildPath: active.rootPath });
+    }
   });
   left.appendChild(upBtn);
 
@@ -2693,6 +2735,61 @@ function renderAll(): void {
         void navigateTab(active.id, path, label);
       }
     },
+    onOpenFavoriteFile: (path, revealInNewTab) => {
+      if (revealInNewTab) {
+        void openFileLocationInBoard(path, true);
+      } else {
+        void openItem(path);
+      }
+    },
+    onFavoriteContextMenu: (e, fav) => {
+      const menuItems: ContextMenuItem[] = [];
+      if (fav.isFile) {
+        menuItems.push({
+          label: "열기 (실행)",
+          icon: "external-link",
+          onSelect: () => void openItem(fav.path),
+        });
+        menuItems.push({
+          label: "파일 위치로 이동",
+          icon: "arrow-right",
+          onSelect: () => void openFileLocationInBoard(fav.path, false),
+        });
+        menuItems.push({
+          label: "새 탭에서 위치 열기",
+          icon: "plus",
+          onSelect: () => void openFileLocationInBoard(fav.path, true),
+        });
+      } else {
+        menuItems.push({
+          label: "폴더 열기",
+          icon: "arrow-right",
+          onSelect: () => {
+            const active = getActiveTab(state);
+            if (active) void navigateTab(active.id, fav.path, fav.label);
+            else void openTab(fav.path, fav.label, false);
+          },
+        });
+        menuItems.push({
+          label: "새 탭에서 열기",
+          icon: "plus",
+          onSelect: () => void openTab(fav.path, fav.label, false),
+        });
+      }
+      menuItems.push({ separator: true });
+      menuItems.push({
+        label: "탐색기에서 보기",
+        icon: "external-link",
+        onSelect: () => void revealItem(fav.path),
+      });
+      menuItems.push({
+        label: "즐겨찾기에서 제거",
+        icon: "x",
+        danger: true,
+        onSelect: () => toggleFavoriteFolder(fav.path, fav.label, Boolean(fav.isFile)),
+      });
+      openContextMenu(e.clientX, e.clientY, menuItems);
+    },
     onOpenAddFavoriteMenu: (anchorEl) => {
       const active = getActiveTab(state);
       const curAlreadyFav = active ? isFavoriteFolder(active.rootPath) : false;
@@ -2716,7 +2813,7 @@ function renderAll(): void {
         },
         {
           id: "add-by-path",
-          label: "폴더 경로 직접 추가...",
+          label: "폴더·파일 경로 직접 추가...",
           icon: "folder-plus",
           onSelect: () => promptAddFavoriteByPath(),
         },
@@ -2724,10 +2821,13 @@ function renderAll(): void {
     },
     onRemoveFavorite: (path) => {
       const norm = normalizePathKey(path);
+      const removed = state.favorites.find((f) => normalizePathKey(f.path) === norm);
       state.favorites = state.favorites.filter((f) => normalizePathKey(f.path) !== norm);
       scheduleSave(state);
       renderAll();
-      void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
+      if (removed && !removed.isFile) {
+        void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
+      }
     },
     onOpenRecycleBin: () => {
       void openRecycleBin();
@@ -2899,12 +2999,173 @@ async function goHistoryStep(tabId: string, delta: -1 | 1): Promise<void> {
     showToast(`경로를 찾을 수 없습니다: ${targetPath}`);
     return;
   }
+  const prevRootPath = tab.rootPath;
   tab.historyIndex = nextIdx;
-  await navigateTab(tab.id, targetPath, undefined, { recordHistory: false });
+  await navigateTab(tab.id, targetPath, undefined, {
+    recordHistory: false,
+    focusChildPath: delta < 0 ? prevRootPath : undefined,
+  });
 }
 
 // [ID 4.10] 탭별 폴더 이동 시퀀스 -> 연타 이동 시 늦게 도착한 이전 스냅샷의 화면 덮어쓰기 차단
 const tabNavSeq = new Map<string, number>();
+
+// [ID 3.11 / 5.2] 탭·폴더별 마지막 포커스 & 스크롤 위치 기억 -> 뒤로가기 · 상위 폴더 · 즐겨찾기 왕복 시 정확한 위치 복원
+interface FolderViewMemory {
+  focusedCardPath: string | null;
+  focusedItemPath: string | null;
+  scrollLeft: number;
+  scrollTop: number;
+}
+const folderViewMemory = new Map<string, FolderViewMemory>();
+
+function folderMemoryKey(tabId: string, rootPath: string): string {
+  return `${tabId}::${normalizePathKey(rootPath)}`;
+}
+
+function saveTabFolderViewMemory(tab: (typeof state.tabs)[number]): void {
+  if (!tab.rootPath || !tab.snapshot) return;
+  const pane = boardPanesEl.querySelector<HTMLElement>(
+    `.wfb-pane[data-tab-id="${CSS.escape(tab.id)}"]`,
+  );
+  const detailList = pane?.querySelector<HTMLElement>(".wfb-detail-list");
+  folderViewMemory.set(folderMemoryKey(tab.id, tab.rootPath), {
+    focusedCardPath: tab.focusedCardPath,
+    focusedItemPath: tab.focusedItemPath,
+    scrollLeft: pane?.scrollLeft ?? 0,
+    scrollTop: detailList?.scrollTop ?? pane?.scrollTop ?? 0,
+  });
+}
+
+function resolveRestoredFolderFocus(
+  tab: (typeof state.tabs)[number],
+  snapshot: BoardSnapshot,
+  focusChildPath?: string,
+): { focusedCardPath: string | null; focusedItemPath: string | null; scrollLeft: number; scrollTop: number; hasSavedScroll: boolean } {
+  const mem = folderViewMemory.get(folderMemoryKey(tab.id, snapshot.rootPath));
+  const isDetail = resolveFolderViewMode(state, snapshot.rootPath) === "detail";
+
+  if (mem && (mem.focusedCardPath !== null || mem.focusedItemPath !== null)) {
+    if (isDetail) {
+      if (mem.focusedItemPath) {
+        const targetNorm = normalizePathKey(mem.focusedItemPath);
+        const matched = getDetailOrderedEntries(state, snapshot).find(
+          (e) => normalizePathKey(e.path) === targetNorm,
+        );
+        if (matched) {
+          return {
+            focusedCardPath: snapshot.rootPath,
+            focusedItemPath: matched.path,
+            scrollLeft: mem.scrollLeft,
+            scrollTop: mem.scrollTop,
+            hasSavedScroll: true,
+          };
+        }
+      }
+    } else if (mem.focusedCardPath) {
+      const cardNorm = normalizePathKey(mem.focusedCardPath);
+      const card = snapshot.cards.find((c) => normalizePathKey(c.path) === cardNorm);
+      if (card) {
+        if (mem.focusedItemPath === null) {
+          if (!card.isRootFiles) {
+            return {
+              focusedCardPath: card.path,
+              focusedItemPath: null,
+              scrollLeft: mem.scrollLeft,
+              scrollTop: mem.scrollTop,
+              hasSavedScroll: true,
+            };
+          }
+        } else {
+          const itemNorm = normalizePathKey(mem.focusedItemPath);
+          const row = flattenCardRows(state, card).find(
+            (r) => normalizePathKey(r.entry.path) === itemNorm,
+          );
+          if (row) {
+            return {
+              focusedCardPath: card.path,
+              focusedItemPath: row.entry.path,
+              scrollLeft: mem.scrollLeft,
+              scrollTop: mem.scrollTop,
+              hasSavedScroll: true,
+            };
+          }
+          if (!card.isRootFiles) {
+            return {
+              focusedCardPath: card.path,
+              focusedItemPath: null,
+              scrollLeft: mem.scrollLeft,
+              scrollTop: mem.scrollTop,
+              hasSavedScroll: true,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  // 저장된 포커스가 없거나 삭제된 경우, 상위 폴더로 빠져나온 자식 폴더에 자동 포커스
+  if (focusChildPath) {
+    const childNorm = normalizePathKey(focusChildPath);
+    if (isDetail) {
+      const matched = getDetailOrderedEntries(state, snapshot).find(
+        (e) => normalizePathKey(e.path) === childNorm,
+      );
+      if (matched) {
+        return {
+          focusedCardPath: snapshot.rootPath,
+          focusedItemPath: matched.path,
+          scrollLeft: mem?.scrollLeft ?? 0,
+          scrollTop: mem?.scrollTop ?? 0,
+          hasSavedScroll: Boolean(mem),
+        };
+      }
+    } else {
+      const matchedCard = snapshot.cards.find(
+        (c) => !c.isRootFiles && !c.isMemo && normalizePathKey(c.path) === childNorm,
+      );
+      if (matchedCard) {
+        return {
+          focusedCardPath: matchedCard.path,
+          focusedItemPath: null,
+          scrollLeft: mem?.scrollLeft ?? 0,
+          scrollTop: mem?.scrollTop ?? 0,
+          hasSavedScroll: Boolean(mem),
+        };
+      }
+    }
+  }
+
+  return {
+    focusedCardPath: null,
+    focusedItemPath: null,
+    scrollLeft: mem?.scrollLeft ?? 0,
+    scrollTop: mem?.scrollTop ?? 0,
+    hasSavedScroll: Boolean(mem),
+  };
+}
+
+function applyRestoredScrollAndFocus(
+  tab: (typeof state.tabs)[number],
+  scrollLeft: number,
+  scrollTop: number,
+): void {
+  const pane = boardPanesEl.querySelector<HTMLElement>(
+    `.wfb-pane[data-tab-id="${CSS.escape(tab.id)}"]`,
+  );
+  if (pane) {
+    pane.scrollLeft = scrollLeft;
+    const detailList = pane.querySelector<HTMLElement>(".wfb-detail-list");
+    if (detailList) {
+      detailList.scrollTop = scrollTop;
+    } else {
+      pane.scrollTop = scrollTop;
+    }
+  }
+  if (tab.focusedCardPath !== null || tab.focusedItemPath !== null) {
+    applyFocusDom(boardPanesEl, tab, true);
+  }
+}
 
 // [ID 3.3 / 4.2] 스냅샷 LRU 메모리 캐시 -> 최대 70개 + 총 항목 40,000개 이중 상한 + 즐겨찾기 1~9번 우선 보호
 const MAX_SNAPSHOT_CACHE = 70;
@@ -3053,10 +3314,11 @@ async function preloadSnapshotIntoCache(rootPath: string): Promise<void> {
   }
 }
 
-// [ID 3.3 / 4.2] 앱 시작 유휴 시 즐겨찾기 1~9번 스냅샷만 순차 1회 예열 (검색 인덱싱 생략 · UI 무차단)
+// [ID 3.3 / 4.2] 앱 시작 유휴 시 즐겨찾기 1~9번(폴더만) 스냅샷 순차 1회 예열 (검색 인덱싱 생략 · UI 무차단)
 async function warmupFavoriteSnapshots(): Promise<void> {
   const targets = state.favorites.slice(0, 9);
   for (const fav of targets) {
+    if (fav.isFile) continue;
     if (snapshotCache.has(normalizePathKey(fav.path))) continue;
     await preloadSnapshotIntoCache(fav.path);
     await new Promise<void>((resolve) => window.setTimeout(resolve, 40));
@@ -3119,13 +3381,18 @@ async function navigateTab(
   tabId: string,
   rootPath: string,
   titleOverride?: string,
-  options?: { recordHistory?: boolean },
+  options?: { recordHistory?: boolean; focusChildPath?: string },
 ): Promise<void> {
   if (state.memoEditor && state.memoEditor.tabId === tabId) {
     await flushMemoSave(true);
   }
   const tab = state.tabs.find((t) => t.id === tabId);
   if (!tab) return;
+
+  // [ID 3.11 / 5.2] 다른 폴더로 떠나기 직전 현재 폴더의 포커스 & 스크롤 위치를 세션 메모리에 저장
+  if (tab.rootPath && normalizePathKey(tab.rootPath) !== normalizePathKey(rootPath)) {
+    saveTabFolderViewMemory(tab);
+  }
 
   const mySeq = (tabNavSeq.get(tabId) ?? 0) + 1;
   tabNavSeq.set(tabId, mySeq);
@@ -3134,23 +3401,42 @@ async function navigateTab(
   const cached = getCachedSnapshot(rootPath);
   if (cached) {
     recordTabHistory(tab, rootPath, options?.recordHistory !== false);
+    const restored = resolveRestoredFolderFocus(tab, cached, options?.focusChildPath);
     tab.rootPath = rootPath;
     tab.snapshot = cached;
     tab.title = titleOverride ?? cached.rootName;
     tab.loading = false;
     tab.error = null;
-    tab.focusedCardPath = null;
-    tab.focusedItemPath = null;
+    tab.focusedCardPath = restored.focusedCardPath;
+    tab.focusedItemPath = restored.focusedItemPath;
     state.selectedPaths.clear();
     state.selectionAnchorPath = null;
+    state.inspectedEntry = findEntryByPath(
+      state,
+      tab,
+      restored.focusedItemPath ?? restored.focusedCardPath,
+    );
     scheduleSave(state);
     renderAll();
+    applyRestoredScrollAndFocus(tab, restored.scrollLeft, restored.scrollTop);
     syncDirectoryWatcher();
     if (tab.id === state.activeTabId) {
       scheduleVisibleCardsPrefetch(rootPath, cached);
       void autoExpandBoardCardsFirstLevel(cached).then((loaded) => {
         if (loaded && tabNavSeq.get(tabId) === mySeq) {
+          // 1단계 하위 폴더가 뒤늦게 펼쳐진 경우 기억해 둔 하위 항목 포커스가 있으면 재시도
+          if (tab.focusedItemPath === null) {
+            const retried = resolveRestoredFolderFocus(tab, cached, options?.focusChildPath);
+            if (retried.focusedItemPath !== null) {
+              tab.focusedCardPath = retried.focusedCardPath;
+              tab.focusedItemPath = retried.focusedItemPath;
+              state.inspectedEntry = findEntryByPath(state, tab, retried.focusedItemPath);
+            }
+          }
           renderAll();
+          if (tab.focusedCardPath !== null || tab.focusedItemPath !== null) {
+            applyFocusDom(boardPanesEl, tab, false);
+          }
           syncDirectoryWatcher();
         }
       });
@@ -3197,6 +3483,7 @@ async function navigateTab(
     tab.loading = true;
   }
 
+  let restoredScroll = { scrollLeft: 0, scrollTop: 0 };
   try {
     const snapshot = await loadBoardSnapshot(rootPath);
     putCachedSnapshot(snapshot);
@@ -3209,6 +3496,8 @@ async function navigateTab(
     }
 
     recordTabHistory(tab, rootPath, options?.recordHistory !== false);
+    const restored = resolveRestoredFolderFocus(tab, snapshot, options?.focusChildPath);
+    restoredScroll = { scrollLeft: restored.scrollLeft, scrollTop: restored.scrollTop };
 
     // 경로·스냅샷·포커스를 원자적으로 일괄 교체한 뒤 단 1회만 렌더링
     tab.rootPath = rootPath;
@@ -3216,10 +3505,15 @@ async function navigateTab(
     tab.title = titleOverride ?? snapshot.rootName;
     tab.loading = false;
     tab.error = null;
-    tab.focusedCardPath = null;
-    tab.focusedItemPath = null;
+    tab.focusedCardPath = restored.focusedCardPath;
+    tab.focusedItemPath = restored.focusedItemPath;
     state.selectedPaths.clear();
     state.selectionAnchorPath = null;
+    state.inspectedEntry = findEntryByPath(
+      state,
+      tab,
+      restored.focusedItemPath ?? restored.focusedCardPath,
+    );
   } catch (err) {
     if (tabNavSeq.get(tabId) !== mySeq) return;
     tab.rootPath = rootPath;
@@ -3229,12 +3523,24 @@ async function navigateTab(
   }
   scheduleSave(state);
   renderAll();
+  applyRestoredScrollAndFocus(tab, restoredScroll.scrollLeft, restoredScroll.scrollTop);
   syncDirectoryWatcher();
   if (tab.id === state.activeTabId && tab.snapshot) {
     scheduleVisibleCardsPrefetch(tab.rootPath, tab.snapshot);
     void autoExpandBoardCardsFirstLevel(tab.snapshot).then((loaded) => {
       if (loaded && tabNavSeq.get(tabId) === mySeq) {
+        if (tab.focusedItemPath === null && tab.snapshot) {
+          const retried = resolveRestoredFolderFocus(tab, tab.snapshot, options?.focusChildPath);
+          if (retried.focusedItemPath !== null) {
+            tab.focusedCardPath = retried.focusedCardPath;
+            tab.focusedItemPath = retried.focusedItemPath;
+            state.inspectedEntry = findEntryByPath(state, tab, retried.focusedItemPath);
+          }
+        }
         renderAll();
+        if (tab.focusedCardPath !== null || tab.focusedItemPath !== null) {
+          applyFocusDom(boardPanesEl, tab, false);
+        }
         syncDirectoryWatcher();
       }
     });
@@ -3294,6 +3600,11 @@ function closeTab(tabId: string): void {
   const idx = state.tabs.findIndex((t) => t.id === tabId);
   if (idx === -1) return;
   state.tabs.splice(idx, 1);
+
+  const memPrefix = `${tabId}::`;
+  for (const key of Array.from(folderViewMemory.keys())) {
+    if (key.startsWith(memPrefix)) folderViewMemory.delete(key);
+  }
 
   if (state.activeTabId === tabId) {
     state.activeTabId = state.tabs[Math.max(0, idx - 1)]?.id ?? null;
@@ -3635,21 +3946,43 @@ async function bootstrap(): Promise<void> {
       renderAll();
       applyFocusDom(boardPanesEl, tab, true);
     },
+    // [ID 6.6] Ctrl/⌘ + A -> 현재 포커스된 항목이 속한 직속 부모 폴더 내부(같은 계층) 항목만 전체 선택
+    // -> 펼쳐진 다른 하위 폴더의 파일까지 몽땅 선택되는 삭제·이동 사고 원천 방지
     onSelectAllInCard: (tabId, cardPath) => {
       const tab = state.tabs.find((t) => t.id === tabId);
       if (!tab?.snapshot) return;
       const isDetail = resolveFolderViewMode(state, tab.rootPath) === "detail";
       state.selectedPaths.clear();
+      let scopeLabel = "";
       if (isDetail) {
         for (const entry of getDetailOrderedEntries(state, tab.snapshot)) {
           state.selectedPaths.add(entry.path);
         }
+        scopeLabel = tab.title;
       } else {
         const card = tab.snapshot.cards.find((c) => c.path === cardPath);
         if (!card) return;
-        for (const r of flattenCardRows(state, card)) state.selectedPaths.add(r.entry.path);
+        const flat = flattenCardRows(state, card);
+        let targetParentPath = card.path;
+        if (tab.focusedItemPath) {
+          const focusedNorm = normalizePathKey(tab.focusedItemPath);
+          const focusedRow = flat.find((r) => normalizePathKey(r.entry.path) === focusedNorm);
+          if (focusedRow) {
+            targetParentPath = focusedRow.parentPath;
+          }
+        }
+        const targetParentNorm = normalizePathKey(targetParentPath);
+        for (const r of flat) {
+          if (normalizePathKey(r.parentPath) === targetParentNorm) {
+            state.selectedPaths.add(r.entry.path);
+          }
+        }
+        scopeLabel =
+          targetParentNorm === normalizePathKey(card.path)
+            ? card.name
+            : getFolderDisplayName(targetParentPath);
       }
-      showToast(`${state.selectedPaths.size}개 항목 전체 선택`);
+      showToast(`${scopeLabel} 내 ${state.selectedPaths.size}개 항목 선택`);
       renderAll();
     },
     onClearTransientStates: () => {
@@ -3739,10 +4072,18 @@ async function bootstrap(): Promise<void> {
     onStepCarry: (direction) => stepCarryMode(direction),
     onCommitCarry: () => commitCarryMode(),
     onCancelCarry: () => cancelCarryMode(),
-    // [ID 4.2 / 5.2] 1~9 / Shift+1~9 -> 즐겨찾기 N번 폴더 즉시 이동(새 탭)
+    // [ID 4.2 / 5.2] 1~9 / Shift+1~9 -> 즐겨찾기 N번 폴더 이동(새 탭) 또는 파일 즉시 실행(Shift: 파일 위치 새 탭)
     onNavigateFavoriteByIndex: (idx, openInNewTab) => {
       const fav = state.favorites[idx];
       if (!fav) return;
+      if (fav.isFile) {
+        if (openInNewTab) {
+          void openFileLocationInBoard(fav.path, true);
+        } else {
+          void openItem(fav.path);
+        }
+        return;
+      }
       const active = getActiveTab(state);
       if (openInNewTab || !active) {
         void openTab(fav.path, fav.label, false);
@@ -3750,11 +4091,15 @@ async function bootstrap(): Promise<void> {
         void navigateTab(active.id, fav.path, fav.label);
       }
     },
-    // [ID 4.2 / 6.7] Alt+1~9 -> 선택/포커스 항목(파일·폴더 카드)을 즐겨찾기 N번 폴더로 원키 즉시 이동
+    // [ID 4.2 / 6.7] Alt+1~9 -> 선택/포커스 항목(파일·폴더 카드)을 즐겨찾기 N번 폴더로 원키 즉시 이동 (파일 즐겨찾기는 안전 차단)
     onMoveSelectedToFavoriteIndex: (idx) => {
       const fav = state.favorites[idx];
       const active = getActiveTab(state);
       if (!fav || !active) return;
+      if (fav.isFile) {
+        showToast("파일 즐겨찾기로는 항목을 이동할 수 없습니다");
+        return;
+      }
       const cardObj = active.snapshot?.cards.find((c) => c.path === active.focusedCardPath);
       const fallback =
         active.focusedItemPath ?? (cardObj && !cardObj.isRootFiles && !cardObj.isMemo ? cardObj.path : null);
@@ -3774,7 +4119,9 @@ async function bootstrap(): Promise<void> {
     onGoParent: () => {
       const active = getActiveTab(state);
       const parent = active?.snapshot?.parentPath;
-      if (active && parent) void navigateTab(active.id, parent);
+      if (active && parent) {
+        void navigateTab(active.id, parent, undefined, { focusChildPath: active.rootPath });
+      }
     },
     onRefresh: () => {
       const active = getActiveTab(state);
