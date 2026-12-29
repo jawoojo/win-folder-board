@@ -9,8 +9,11 @@ export interface SettingsModalCallbacks {
   onToggleEscToHideWindow: (enabled: boolean) => void;
   onChangeLanguage: (lang: AppLanguage) => void;
   onToggleAutoKoreanIme: (enabled: boolean) => void;
+  onAddExtraSearchRoot: () => Promise<boolean>;
+  onRemoveExtraSearchRoot: (path: string) => void;
   onToggleTraySuspend: (enabled: boolean) => Promise<void>;
   onTogglePinnedTabNewTab: (enabled: boolean) => void;
+  onToggleAutoExpandOneLevelSubfolders: (enabled: boolean) => void;
   onChangeContextMenuMode: (mode: ContextMenuMode) => void;
   onChangeTheme: (theme: ThemeMode) => void;
   onChangeFileSortMode: (mode: FileSortMode) => void;
@@ -326,6 +329,53 @@ function rerenderModalBody(): void {
     ),
   );
 
+  // [ID 5.4] 내 작업공간 전체 검색 추가 포함 폴더 (사용자 주요 폴더 + 즐겨찾기는 자동 포함)
+  const addRootBtn = document.createElement("button");
+  addRootBtn.type = "button";
+  addRootBtn.className = "wfb-setting-mini-btn";
+  addRootBtn.textContent = "+ 폴더 추가";
+  addRootBtn.title = "전체 검색에 추가할 폴더 또는 드라이브 경로 입력";
+  addRootBtn.addEventListener("click", () => {
+    void cb.onAddExtraSearchRoot().then((added) => {
+      if (added && activeBackdrop) rerenderModalBody();
+    });
+  });
+
+  sec1.appendChild(
+    createSettingRow(
+      "전체 검색 추가 포함 폴더",
+      "바탕화면·문서·다운로드 등 사용자 주요 폴더와 즐겨찾기는 자동 포함됩니다. D:\\ 같은 별도 폴더·드라이브를 추가할 수 있습니다.",
+      addRootBtn,
+    ),
+  );
+
+  if (state.extraSearchRoots.length > 0) {
+    const rootsList = document.createElement("div");
+    rootsList.className = "wfb-extra-roots-list";
+    for (const rootPath of state.extraSearchRoots) {
+      const chip = document.createElement("div");
+      chip.className = "wfb-extra-root-chip";
+      const pathSpan = document.createElement("span");
+      pathSpan.className = "wfb-extra-root-path";
+      pathSpan.textContent = rootPath;
+      pathSpan.title = rootPath;
+      chip.appendChild(pathSpan);
+
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "wfb-extra-root-remove";
+      rmBtn.title = "전체 검색 추가 폴더에서 제거";
+      rmBtn.appendChild(createIcon("x", 12));
+      rmBtn.addEventListener("click", () => {
+        cb.onRemoveExtraSearchRoot(rootPath);
+        rerenderModalBody();
+      });
+      chip.appendChild(rmBtn);
+      rootsList.appendChild(chip);
+    }
+    sec1.appendChild(rootsList);
+  }
+
   sec1.appendChild(
     createSettingRow(
       "트레이 숨김 시 초절전 모드 (TrySuspend)",
@@ -354,6 +404,18 @@ function rerenderModalBody(): void {
       "핀 고정된 허브 탭(바탕화면 등)을 유지한 채 하위 폴더를 새 탭으로 엽니다.",
       createToggleSwitch(state.pinnedTabOpensNewTab, (next) => {
         cb.onTogglePinnedTabNewTab(next);
+        rerenderModalBody();
+      }),
+    ),
+  );
+
+  // [ID 4.1] 폴더 진입 · 카드 펼침 · 하위 폴더 펼침 시 직계 1단계 하위 폴더 자동 펼침 (직접 접은 폴더는 예외 유지)
+  sec2.appendChild(
+    createSettingRow(
+      "폴더·카드 펼칠 때 1단계 하위 폴더 자동 펼침",
+      "폴더에 들어가거나 카드·하위 폴더를 펼칠 때 바로 아래 1단계 폴더들을 자동으로 펼칩니다. 직접 접은 폴더는 접힌 상태를 기억합니다.",
+      createToggleSwitch(state.autoExpandOneLevelSubfolders, (next) => {
+        cb.onToggleAutoExpandOneLevelSubfolders(next);
         rerenderModalBody();
       }),
     ),

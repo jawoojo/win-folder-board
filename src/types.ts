@@ -88,6 +88,8 @@ export interface SearchSortConfig {
   key: SearchColumnKey;
   dir: SortDirection;
 }
+export type SearchScope = "workspace" | "current";
+
 export interface ColumnLayoutItem<K extends string = string> {
   key: K;
   width?: number;
@@ -114,7 +116,9 @@ export interface PersistedState {
   escToHideWindow?: boolean;
   language?: AppLanguage;
   autoKoreanImeOnSearch?: boolean;
+  extraSearchRoots?: string[];
   pinnedTabOpensNewTab?: boolean;
+  autoExpandOneLevelSubfolders?: boolean;
   contextMenuMode?: ContextMenuMode;
   sidebarOpen: boolean;
   showCompactDate: boolean;
@@ -132,6 +136,7 @@ export interface PersistedState {
   cardSizes: Record<string, CardSizeConfig>;
   collapsedCards: string[];
   expandedSubfolders?: string[];
+  manuallyCollapsedSubfolders?: string[];
   pinnedItems: Record<string, string[]>;
   highlights: Record<string, HighlightColor>;
   boldItems: string[];

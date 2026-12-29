@@ -19,7 +19,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: "Alt + ← / →", desc: "이전 · 다음 방문 폴더 이동 (마우스 측면 버튼 지원)" },
       { keys: "Alt + ↑ · Backspace", desc: "상위 폴더로 이동 (위로가기)" },
       { keys: "Ctrl/⌘+L · Alt+D", desc: "인라인 주소창 열기 (경로 복사·붙여넣기 이동)" },
-      { keys: "/ · Ctrl/⌘+F", desc: "보드 내 초고속 검색 (+ 한글 초성 검색)" },
+      { keys: "/ · Ctrl/⌘+F", desc: "작업공간 전체 초고속 검색 (> 현재 폴더 · Alt+C 토글 · 초성)" },
       { keys: "Ctrl/⌘ + \\", desc: "좌측 베이스캠프 사이드바 접기/펼치기" },
     ],
   },

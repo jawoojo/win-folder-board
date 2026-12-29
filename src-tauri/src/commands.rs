@@ -630,19 +630,41 @@ pub fn find_missing_paths(paths: Vec<String>) -> Vec<String> {
     storage::find_missing_paths(paths)
 }
 
-// [ID 5.4 / 5.5] 현재 탭 루트 하위 1~5ms 비동기 초고속 검색 -> 메인 UI 블로킹 없이 백그라운드 스레드 풀 실행
+// [ID 5.4 / 5.5] 내 작업공간 전체 또는 현재 폴더 하위 1~8ms 비동기 초고속 검색
 #[tauri::command]
 pub async fn search_in_board(
     search_index: State<'_, SearchIndexState>,
     root_path: String,
     query: String,
     korean_qwerty: Option<bool>,
+    scope: Option<String>,
+    extra_roots: Option<Vec<String>>,
 ) -> Result<Vec<SearchHit>, String> {
     let idx = search_index.inner().clone();
     let enable_ko_qwerty = korean_qwerty.unwrap_or(true);
-    tauri::async_runtime::spawn_blocking(move || idx.search(&root_path, &query, enable_ko_qwerty))
-        .await
-        .map_err(|e| format!("검색 작업 오류: {e}"))?
+    let current_only = scope.as_deref() == Some("current");
+    let roots = extra_roots.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        if current_only {
+            idx.search(&root_path, &query, enable_ko_qwerty)
+        } else {
+            idx.search_workspace(&root_path, &roots, &query, enable_ko_qwerty)
+        }
+    })
+    .await
+    .map_err(|e| format!("검색 작업 오류: {e}"))?
+}
+
+// [ID 5.4] 내 작업공간 전체(사용자 주요 폴더 + 즐겨찾기 + 추가 검색 폴더) 백그라운드 순차 예열 + 실시간 감시 동기화
+#[tauri::command]
+pub fn warmup_workspace_search(
+    search_index: State<'_, SearchIndexState>,
+    watcher: State<'_, DirWatcherState>,
+    extra_roots: Vec<String>,
+) {
+    let resolved = crate::search::resolve_workspace_roots(&extra_roots);
+    let _ = watcher.set_workspace_roots(resolved);
+    search_index.warm_up_workspace_roots(&extra_roots);
 }
 
 // [ID 5.5] 한국어 모드 검색창 포커스 시 한글 IME 자동 전환 (외국어 키보드 레이아웃은 자동 무간섭)

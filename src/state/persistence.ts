@@ -68,7 +68,9 @@ export function serializeState(state: AppState): PersistedState {
     escToHideWindow: state.escToHideWindow,
     language: state.language,
     autoKoreanImeOnSearch: state.autoKoreanImeOnSearch,
+    extraSearchRoots: state.extraSearchRoots,
     pinnedTabOpensNewTab: state.pinnedTabOpensNewTab,
+    autoExpandOneLevelSubfolders: state.autoExpandOneLevelSubfolders,
     contextMenuMode: state.contextMenuMode,
     sidebarOpen: state.sidebarOpen,
     showCompactDate: state.showCompactDate,
@@ -90,6 +92,7 @@ export function serializeState(state: AppState): PersistedState {
     cardSizes: mapToRecord(state.cardSizes),
     collapsedCards: Array.from(state.collapsedCards),
     expandedSubfolders: Array.from(state.persistedExpandedSubfolders),
+    manuallyCollapsedSubfolders: Array.from(state.manuallyCollapsedSubfolders),
     pinnedItems: mapToRecord(state.pinnedItems),
     highlights: mapToRecord(state.highlights),
     boldItems: Array.from(state.boldItems),
@@ -156,8 +159,16 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
     if (typeof parsed.autoKoreanImeOnSearch === "boolean") {
       state.autoKoreanImeOnSearch = parsed.autoKoreanImeOnSearch;
     }
+    if (Array.isArray(parsed.extraSearchRoots)) {
+      state.extraSearchRoots = parsed.extraSearchRoots.filter(
+        (p): p is string => typeof p === "string" && p.trim().length > 0,
+      );
+    }
     if (typeof parsed.pinnedTabOpensNewTab === "boolean") {
       state.pinnedTabOpensNewTab = parsed.pinnedTabOpensNewTab;
+    }
+    if (typeof parsed.autoExpandOneLevelSubfolders === "boolean") {
+      state.autoExpandOneLevelSubfolders = parsed.autoExpandOneLevelSubfolders;
     }
     if (parsed.contextMenuMode === "hybrid" || parsed.contextMenuMode === "native") {
       state.contextMenuMode = parsed.contextMenuMode;
@@ -225,6 +236,9 @@ export async function hydratePersistedState(state: AppState): Promise<PersistedS
     }
     if (Array.isArray(parsed.expandedSubfolders)) {
       state.persistedExpandedSubfolders = new Set(parsed.expandedSubfolders);
+    }
+    if (Array.isArray(parsed.manuallyCollapsedSubfolders)) {
+      state.manuallyCollapsedSubfolders = new Set(parsed.manuallyCollapsedSubfolders);
     }
     if (parsed.pinnedItems && typeof parsed.pinnedItems === "object") {
       state.pinnedItems = new Map(Object.entries(parsed.pinnedItems));

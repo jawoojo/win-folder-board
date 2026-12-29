@@ -219,14 +219,28 @@ export async function findMissingPaths(paths: string[]): Promise<string[]> {
   return invoke<string[]>("find_missing_paths", { paths });
 }
 
-// [ID 5.4 / 5.5] 현재 탭 루트 하위 1~5ms 초고속 검색 (부분일치 + 한글 초성 + 한국어 모드 영타 두벌식 보정)
+// [ID 5.4 / 5.5] 내 작업공간 전체 또는 현재 폴더 하위 1~8ms 초고속 검색 (순서 무관 + 초성 + 영타 보정)
 export async function searchInBoard(
   rootPath: string,
   query: string,
   koreanQwerty = true,
+  scope: "workspace" | "current" = "workspace",
+  extraRoots: string[] = [],
 ): Promise<SearchHit[]> {
   if (!isTauriRuntime() || !query.trim()) return [];
-  return invoke<SearchHit[]>("search_in_board", { rootPath, query, koreanQwerty });
+  return invoke<SearchHit[]>("search_in_board", {
+    rootPath,
+    query,
+    koreanQwerty,
+    scope,
+    extraRoots,
+  });
+}
+
+// [ID 5.4] 내 작업공간 전체(사용자 주요 폴더 + 즐겨찾기 + 추가 검색 폴더) 백그라운드 순차 예열
+export async function warmupWorkspaceSearch(extraRoots: string[]): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("warmup_workspace_search", { extraRoots });
 }
 
 // [ID 5.5] 한국어 모드 검색창 진입 시 Windows IME를 한글 모드로 안전 전환

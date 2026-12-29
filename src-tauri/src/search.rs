@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 use crate::models::{FsEntry, PathRemap, SearchHit};
 use crate::storage;
 
-// [ID 5.4] 보드 내 검색 안전 상한 -> 거대 폴더에서도 메모리 폭주 없이 1~5ms 검색 유지
+// [ID 5.4] 내 작업공간 전체 초고속 검색 안전 상한 -> 루트당 6만 건·최대 24개 루트 보관으로 메모리·속도 균형 유지
 const MAX_INDEX_DEPTH: usize = 8;
-const MAX_INDEX_ENTRIES: usize = 25_000;
+const MAX_INDEX_ENTRIES: usize = 60_000;
 const MAX_SEARCH_RESULTS: usize = 100;
-// [ID 5.4] 디스크 캐시 보관 루트 상한 & 5초 디바운스 저장 -> SSD 쓰기 최소화 + 재시작 0ms 검색
-const MAX_CACHED_ROOTS: usize = 6;
+// [ID 5.4] 디스크 캐시 보관 루트 상한 & 5초 디바운스 저장 -> SSD 쓰기 최소화 + 재시작 0ms 전체 검색
+const MAX_CACHED_ROOTS: usize = 24;
 const CACHE_SAVE_DEBOUNCE_MS: u64 = 5_000;
 const SEARCH_CACHE_VERSION: u32 = 1;
 
@@ -37,6 +37,9 @@ struct IndexedItem {
     name_lower: String,
     chosung: String,
     relative_path: String,
+    relative_lower: String,
+    display_rel: String,
+    display_rel_lower: String,
     top_card_path: String,
 }
 
@@ -123,6 +126,10 @@ impl SearchIndexState {
                             let item_key = norm_path_key(&p.entry.path);
                             let name_lower = p.entry.name.to_lowercase();
                             let chosung = extract_chosung(&p.entry.name);
+                            let relative_lower = p.relative_path.to_lowercase();
+                            let display_rel =
+                                format_workspace_relative_path(&root.root_path, &p.relative_path);
+                            let display_rel_lower = display_rel.to_lowercase();
                             items.insert(
                                 item_key,
                                 IndexedItem {
@@ -130,6 +137,9 @@ impl SearchIndexState {
                                     name_lower,
                                     chosung,
                                     relative_path: p.relative_path,
+                                    relative_lower,
+                                    display_rel,
+                                    display_rel_lower,
                                     top_card_path: p.top_card_path,
                                 },
                             );
@@ -174,7 +184,8 @@ impl SearchIndexState {
         }
     }
 
-    // [ID 5.4] 탭 진입 시 백그라운드 선행 워밍업 (세션 내 미검증 루트만 1회 조용히 스캔 후 원자적 스왑)
+    // [ID 5.4] 탭 진입 시 백그라운드 선행 워밍업
+    // -> 이미 세션 내 검증된 상위 루트(예: 바탕화면)에 포함되거나 상위 루트가 빌드 중이면 중복 스캔 0회로 즉시 건너뜀
     pub fn warm_up_root(&self, root_path: &str) {
         let root_str = root_path.to_string();
         let root_key = norm_path_key(&root_str);
@@ -182,19 +193,101 @@ impl SearchIndexState {
             return;
         }
 
-        let already_verified = self
+        let covered_by_verified = self
             .inner
             .cache
             .read()
             .ok()
-            .and_then(|map| map.get(&root_key).map(|idx| idx.verified_this_session))
+            .map(|map| {
+                map.iter().any(|(rk, idx)| {
+                    idx.verified_this_session
+                        && (rk == &root_key || is_strict_descendant(&root_key, rk))
+                })
+            })
             .unwrap_or(false);
 
-        if already_verified {
+        if covered_by_verified {
+            return;
+        }
+
+        let covered_by_building = self
+            .inner
+            .building_roots
+            .lock()
+            .ok()
+            .map(|building| {
+                building
+                    .iter()
+                    .any(|bk| bk == &root_key || is_strict_descendant(&root_key, bk))
+            })
+            .unwrap_or(false);
+
+        if covered_by_building {
             return;
         }
 
         self.spawn_background_rebuild(root_str);
+    }
+
+    // [ID 5.4] 내 작업공간 전체(사용자 주요 폴더 + 즐겨찾기 + 추가 검색 폴더) 백그라운드 순차 1회 예열
+    // -> 스레드 폭주를 막기 위해 단일 백그라운드 워커가 미검증 루트만 차례대로 색인·캐싱
+    pub fn warm_up_workspace_roots(&self, extra_roots: &[String]) {
+        let roots = resolve_workspace_roots(extra_roots);
+        self.spawn_sequential_warmup(roots);
+    }
+
+    fn spawn_sequential_warmup(&self, roots: Vec<String>) {
+        if roots.is_empty() {
+            return;
+        }
+
+        let mut queued: Vec<(String, String)> = Vec::new();
+        {
+            let Ok(cache) = self.inner.cache.read() else {
+                return;
+            };
+            let Ok(mut building) = self.inner.building_roots.lock() else {
+                return;
+            };
+            for r in roots {
+                let rk = norm_path_key(&r);
+                if rk.is_empty() {
+                    continue;
+                }
+                let covered_verified = cache.iter().any(|(ck, idx)| {
+                    idx.verified_this_session && (ck == &rk || is_strict_descendant(&rk, ck))
+                });
+                if covered_verified {
+                    continue;
+                }
+                let covered_building = building
+                    .iter()
+                    .any(|bk| bk == &rk || is_strict_descendant(&rk, bk));
+                if covered_building {
+                    continue;
+                }
+                if building.insert(rk.clone()) {
+                    queued.push((rk, r));
+                }
+            }
+        }
+
+        if queued.is_empty() {
+            return;
+        }
+
+        let this = self.clone();
+        std::thread::spawn(move || {
+            for (rk, r_str) in queued {
+                let built = build_root_index(Path::new(&r_str));
+                if let Ok(index) = built {
+                    this.store_built_index(index);
+                }
+                if let Ok(mut building) = this.inner.building_roots.lock() {
+                    building.remove(&rk);
+                }
+            }
+        });
     }
 
     // [ID 5.4] 대량 변경(500건 초과 압축 해제 등) 시 기존 수첩을 유지한 채 백그라운드에서 새 인덱스 생성 후 스왑
@@ -232,13 +325,16 @@ impl SearchIndexState {
     fn store_built_index(&self, index: RootIndex) {
         let root_key = norm_path_key(&index.root_path);
         if let Ok(mut map) = self.inner.cache.write() {
+            // [ID 5.4] 상위 루트가 구축되면 기존에 중복 캐싱돼 있던 하위 자식 루트 사전을 자동 정리
+            map.retain(|k, _| !is_strict_descendant(k, &root_key));
             map.insert(root_key, Arc::new(index));
             trim_oldest_roots(&mut map);
         }
         self.schedule_disk_save();
     }
 
-    // [ID 5.4] 현재 탭 루트 하위 1~5ms 초고속 비동기 검색 (어제 수첩 즉시 재활용 + 락프리 스캔 + 영타->한글 두벌식 보정)
+    // [ID 5.4] 현재 폴더 하위 1~5ms 초고속 비동기 검색
+    // -> 이미 메모리에 있는 상위 루트 사전(예: 바탕화면)이 있으면 디스크 재스캔 0회로 하위 경로만 즉시 필터링
     pub fn search(
         &self,
         root_path: &str,
@@ -253,33 +349,131 @@ impl SearchIndexState {
         self.wait_for_disk_load();
 
         let root_key = norm_path_key(root_path);
-        let cached_opt = self
-            .inner
-            .cache
-            .read()
-            .map_err(|_| "검색 인덱스 읽기 잠금 실패".to_string())?
-            .get(&root_key)
-            .cloned();
-
-        let root_index = if let Some(existing) = cached_opt {
-            if !existing.verified_this_session {
-                // 어제 캐시로 0ms 응답을 먼저 돌려주면서, 뒤에서 조용히 1회 최신화
-                self.spawn_background_rebuild(root_path.to_string());
-            }
-            existing
-        } else {
-            // 최초 방문 폴더를 워밍업 완료 전에 즉시 검색한 경우 -> 락 없이 스캔 후 캐시 저장
-            let built = build_root_index(Path::new(root_path))?;
-            let arc = Arc::new(built);
-            if let Ok(mut map) = self.inner.cache.write() {
-                map.insert(root_key, Arc::clone(&arc));
-                trim_oldest_roots(&mut map);
-            }
-            self.schedule_disk_save();
-            arc
+        let (exact_opt, ancestor_opt) = {
+            let map = self
+                .inner
+                .cache
+                .read()
+                .map_err(|_| "검색 인덱스 읽기 잠금 실패".to_string())?;
+            let exact = map.get(&root_key).cloned();
+            let ancestor = if exact.is_none() {
+                map.iter()
+                    .filter(|(rk, _)| is_strict_descendant(&root_key, rk))
+                    .max_by_key(|(rk, _)| rk.len())
+                    .map(|(_, idx)| Arc::clone(idx))
+            } else {
+                None
+            };
+            (exact, ancestor)
         };
 
-        Ok(run_query_against_index(&root_index, trimmed, korean_qwerty))
+        if let Some(existing) = exact_opt {
+            if !existing.verified_this_session {
+                self.spawn_background_rebuild(root_path.to_string());
+            }
+            return Ok(run_query_against_index(&existing, trimmed, korean_qwerty));
+        }
+
+        if let Some(ancestor) = ancestor_opt {
+            if !ancestor.verified_this_session {
+                self.spawn_background_rebuild(ancestor.root_path.clone());
+            }
+            return Ok(run_query_against_subtree(
+                &ancestor,
+                root_path,
+                trimmed,
+                korean_qwerty,
+            ));
+        }
+
+        // 상위 사전에도 없는 완전히 새로운 외부 폴더 -> 락 없이 스캔 후 캐시 저장
+        let built = build_root_index(Path::new(root_path))?;
+        let arc = Arc::new(built);
+        if let Ok(mut map) = self.inner.cache.write() {
+            map.retain(|k, _| !is_strict_descendant(k, &root_key));
+            map.insert(root_key, Arc::clone(&arc));
+            trim_oldest_roots(&mut map);
+        }
+        self.schedule_disk_save();
+
+        Ok(run_query_against_index(&arc, trimmed, korean_qwerty))
+    }
+
+    // [ID 5.4 / 5.5] 내 작업공간 전체 초고속 검색 (사용자 주요 폴더 + 즐겨찾기 + 추가 검색 폴더 + 현재 탭)
+    // -> 중복/중첩 루트 자동 병합 + 결과 경로 중복 제거 + 현재 폴더 하위 항목 우선 가산점(+80)
+    pub fn search_workspace(
+        &self,
+        active_root: &str,
+        extra_roots: &[String],
+        query: &str,
+        korean_qwerty: bool,
+    ) -> Result<Vec<SearchHit>, String> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        self.wait_for_disk_load();
+
+        let mut raw_roots = default_workspace_search_roots();
+        raw_roots.extend(extra_roots.iter().cloned());
+        if !active_root.trim().is_empty() {
+            raw_roots.push(active_root.to_string());
+        }
+        let target_roots = dedupe_roots(&raw_roots);
+
+        let active_norm = norm_path_key(active_root);
+        let mut indexes: Vec<Arc<RootIndex>> = Vec::new();
+        let mut to_warmup: Vec<String> = Vec::new();
+        let mut active_covered = false;
+
+        {
+            let map = self
+                .inner
+                .cache
+                .read()
+                .map_err(|_| "검색 인덱스 읽기 잠금 실패".to_string())?;
+            for r in &target_roots {
+                let rk = norm_path_key(r);
+                if let Some(existing) = map.get(&rk) {
+                    if !existing.verified_this_session {
+                        to_warmup.push(r.clone());
+                    }
+                    if !active_norm.is_empty()
+                        && (active_norm == rk || is_strict_descendant(&active_norm, &rk))
+                    {
+                        active_covered = true;
+                    }
+                    indexes.push(Arc::clone(existing));
+                } else {
+                    to_warmup.push(r.clone());
+                }
+            }
+        }
+
+        // 현재 열려 있는 폴더가 아직 캐시에 없다면 최소한 현재 폴더만 즉시 색인해 첫 검색 공백 방지
+        if !active_covered && !active_norm.is_empty() {
+            if let Ok(built) = build_root_index(Path::new(active_root)) {
+                let arc = Arc::new(built);
+                if let Ok(mut map) = self.inner.cache.write() {
+                    map.insert(active_norm.clone(), Arc::clone(&arc));
+                    trim_oldest_roots(&mut map);
+                }
+                self.schedule_disk_save();
+                indexes.push(arc);
+            }
+        }
+
+        if !to_warmup.is_empty() {
+            self.spawn_sequential_warmup(to_warmup);
+        }
+
+        Ok(run_query_against_workspace(
+            &indexes,
+            active_root,
+            trimmed,
+            korean_qwerty,
+        ))
     }
 
     // [ID 5.4] 업계 표준 180ms 배치 화이트칠 패치 -> 변경된 경로 집합만 O(k) 부분 갱신 (전체 재스캔 0회)
@@ -500,8 +694,14 @@ impl SearchIndexState {
                                             rewrite_descendant_path(&child.entry.path, &remap.old_path, &remap.new_path)
                                         {
                                             let child_p = Path::new(&rewritten);
+                                            let next_rel =
+                                                compute_relative_path(child_p, root_path, &child.entry.name);
                                             child.entry.path = rewritten.clone();
-                                            child.relative_path = compute_relative_path(child_p, root_path, &child.entry.name);
+                                            child.relative_lower = next_rel.to_lowercase();
+                                            child.display_rel =
+                                                format_workspace_relative_path(&root_path_str, &next_rel);
+                                            child.display_rel_lower = child.display_rel.to_lowercase();
+                                            child.relative_path = next_rel;
                                             child.top_card_path = new_top_card.clone();
                                             root_mut.items.insert(norm_path_key(&rewritten), child);
                                         }
@@ -797,7 +997,7 @@ fn run_query_against_index(
     let mut scored: Vec<(i32, &IndexedItem)> = Vec::new();
 
     for item in root_index.items.values() {
-        let rel_lower = item.relative_path.to_lowercase();
+        let rel_lower = item.relative_lower.as_str();
 
         let score = if tokens.len() == 1 {
             score_item_for_token(item, &rel_lower, &tokens[0]).0
@@ -855,6 +1055,293 @@ fn run_query_against_index(
             top_card_path: item.top_card_path.clone(),
         })
         .collect()
+}
+
+// [ID 5.4] 상위 루트 사전(예: 바탕화면)에서 특정 하위 폴더(예: 바탕화면\업무)만 0-스캔 메모리 필터링
+fn run_query_against_subtree(
+    ancestor_index: &RootIndex,
+    sub_root: &str,
+    trimmed: &str,
+    korean_qwerty: bool,
+) -> Vec<SearchHit> {
+    let tokens: Vec<PreparedToken> = trimmed
+        .split_whitespace()
+        .map(|t| prepare_token(t, korean_qwerty))
+        .collect();
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+
+    let full_token = if tokens.len() > 1 {
+        Some(prepare_token(trimmed, korean_qwerty))
+    } else {
+        None
+    };
+
+    let sub_root_norm = norm_path_key(sub_root);
+    let sub_prefix = descendant_prefix(&sub_root_norm);
+    let sub_root_path = Path::new(sub_root);
+    let mut scored: Vec<(i32, &IndexedItem)> = Vec::new();
+
+    for (item_key, item) in &ancestor_index.items {
+        if !item_key.starts_with(&sub_prefix) {
+            continue;
+        }
+        let rel_lower = &item_key[sub_prefix.len()..];
+
+        let score = if tokens.len() == 1 {
+            score_item_for_token(item, rel_lower, &tokens[0]).0
+        } else {
+            let mut sum = 0i32;
+            let mut all_matched = true;
+            let mut all_in_name = true;
+
+            for tok in &tokens {
+                let (s, in_name) = score_item_for_token(item, rel_lower, tok);
+                if s == 0 {
+                    all_matched = false;
+                    break;
+                }
+                sum += s;
+                if !in_name {
+                    all_in_name = false;
+                }
+            }
+
+            if !all_matched {
+                0
+            } else {
+                let mut total = sum / (tokens.len() as i32);
+                if all_in_name {
+                    total += 220;
+                }
+                if let Some(ref full) = full_token {
+                    let (full_s, _) = score_item_for_token(item, rel_lower, full);
+                    if full_s > 0 {
+                        total = total.max(full_s + 120);
+                    }
+                }
+                total
+            }
+        };
+
+        if score > 0 {
+            scored.push((score, item));
+        }
+    }
+
+    scored.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.entry.modified_ms.cmp(&a.1.entry.modified_ms))
+            .then_with(|| a.1.name_lower.cmp(&b.1.name_lower))
+    });
+
+    scored
+        .into_iter()
+        .take(MAX_SEARCH_RESULTS)
+        .map(|(_, item)| {
+            let item_p = Path::new(&item.entry.path);
+            SearchHit {
+                entry: item.entry.clone(),
+                relative_path: compute_relative_path(item_p, sub_root_path, &item.entry.name),
+                top_card_path: compute_top_card_path(
+                    item_p,
+                    sub_root_path,
+                    sub_root,
+                    item.entry.is_dir,
+                ),
+            }
+        })
+        .collect()
+}
+
+// [ID 5.4] 다중 루트(내 작업공간 전체) 통합 검색 -> 중복 경로 제거 + 현재 폴더 가산점 + 사전 계산 소문자 경로 재활용
+fn run_query_against_workspace(
+    indexes: &[Arc<RootIndex>],
+    active_root: &str,
+    trimmed: &str,
+    korean_qwerty: bool,
+) -> Vec<SearchHit> {
+    let tokens: Vec<PreparedToken> = trimmed
+        .split_whitespace()
+        .map(|t| prepare_token(t, korean_qwerty))
+        .collect();
+    if tokens.is_empty() || indexes.is_empty() {
+        return Vec::new();
+    }
+
+    let full_token = if tokens.len() > 1 {
+        Some(prepare_token(trimmed, korean_qwerty))
+    } else {
+        None
+    };
+
+    let active_norm = norm_path_key(active_root);
+    let active_path_ref = Path::new(active_root);
+    // 경로 중복 제거: 동일 파일이 여러 루트에 걸칠 경우 최고 점수 1건만 유지
+    let mut best_by_path: HashMap<String, (i32, SearchHit, String)> = HashMap::new();
+
+    for root_index in indexes {
+        for (item_norm, item) in &root_index.items {
+            let rel_lower = item.display_rel_lower.as_str();
+
+            let base_score = if tokens.len() == 1 {
+                score_item_for_token(item, rel_lower, &tokens[0]).0
+            } else {
+                let mut sum = 0i32;
+                let mut all_matched = true;
+                let mut all_in_name = true;
+
+                for tok in &tokens {
+                    let (s, in_name) = score_item_for_token(item, rel_lower, tok);
+                    if s == 0 {
+                        all_matched = false;
+                        break;
+                    }
+                    sum += s;
+                    if !in_name {
+                        all_in_name = false;
+                    }
+                }
+
+                if !all_matched {
+                    0
+                } else {
+                    let mut total = sum / (tokens.len() as i32);
+                    if all_in_name {
+                        total += 220;
+                    }
+                    if let Some(ref full) = full_token {
+                        let (full_s, _) = score_item_for_token(item, rel_lower, full);
+                        if full_s > 0 {
+                            total = total.max(full_s + 120);
+                        }
+                    }
+                    total
+                }
+            };
+
+            if base_score <= 0 {
+                continue;
+            }
+
+            let in_active = !active_norm.is_empty() && is_strict_descendant(item_norm, &active_norm);
+            let final_score = if in_active { base_score + 80 } else { base_score };
+
+            if let Some((prev_score, _, _)) = best_by_path.get(item_norm) {
+                if *prev_score >= final_score {
+                    continue;
+                }
+            }
+
+            let top_card_path = if in_active {
+                compute_top_card_path(
+                    Path::new(&item.entry.path),
+                    active_path_ref,
+                    active_root,
+                    item.entry.is_dir,
+                )
+            } else {
+                item.top_card_path.clone()
+            };
+
+            best_by_path.insert(
+                item_norm.clone(),
+                (
+                    final_score,
+                    SearchHit {
+                        entry: item.entry.clone(),
+                        relative_path: item.display_rel.clone(),
+                        top_card_path,
+                    },
+                    item.name_lower.clone(),
+                ),
+            );
+        }
+    }
+
+    let mut scored: Vec<(i32, SearchHit, String)> = best_by_path.into_values().collect();
+    scored.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.entry.modified_ms.cmp(&a.1.entry.modified_ms))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+
+    scored
+        .into_iter()
+        .take(MAX_SEARCH_RESULTS)
+        .map(|(_, hit, _)| hit)
+        .collect()
+}
+
+// [ID 5.4] 검색·실시간 감시 공용 작업공간 최종 루트 목록 계산 (기본 주요 폴더 + 즐겨찾기/추가 폴더 중첩 제거)
+pub(crate) fn resolve_workspace_roots(extra_roots: &[String]) -> Vec<String> {
+    let mut combined = default_workspace_search_roots();
+    combined.extend(extra_roots.iter().cloned());
+    dedupe_roots(&combined)
+}
+
+// [ID 5.4] 내 작업공간 기본 검색 루트 (관리자 권한 불필요 · 시스템 폴더 노이즈 제외)
+fn default_workspace_search_roots() -> Vec<String> {
+    let candidates = [
+        dirs::desktop_dir(),
+        dirs::document_dir(),
+        dirs::download_dir(),
+        dirs::picture_dir(),
+        dirs::video_dir(),
+        dirs::audio_dir(),
+    ];
+    candidates
+        .into_iter()
+        .flatten()
+        .filter(|p| p.is_dir())
+        .map(|p| p.to_string_lossy().to_string())
+        .collect()
+}
+
+// [ID 5.4] 중복·상하위 중첩 검색 루트 병합 -> 상위 폴더가 이미 포함되면 하위 루트 중복 스캔 차단
+fn dedupe_roots(raw_roots: &[String]) -> Vec<String> {
+    let mut normalized: Vec<(String, String)> = raw_roots
+        .iter()
+        .map(|r| (r.trim().to_string(), norm_path_key(r.trim())))
+        .filter(|(raw, norm)| !norm.is_empty() && Path::new(raw).is_dir())
+        .collect();
+    normalized.sort_by(|a, b| a.1.len().cmp(&b.1.len()).then_with(|| a.1.cmp(&b.1)));
+
+    let mut kept: Vec<(String, String)> = Vec::new();
+    for (raw, norm) in normalized {
+        let covered = kept
+            .iter()
+            .any(|(_, k_norm)| norm == *k_norm || is_strict_descendant(&norm, k_norm));
+        if !covered {
+            kept.push((raw, norm));
+        }
+    }
+    kept.into_iter().map(|(raw, _)| raw).collect()
+}
+
+// [ID 5.4 / 5.6] 전체 검색 결과 경로 표시 -> 소속 루트명 포함(예: Desktop\업무\파일.hwp, D:\자료\파일.hwp)
+fn format_workspace_relative_path(root_path: &str, rel_path: &str) -> String {
+    let p = Path::new(root_path);
+    let prefix = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| root_path.trim_end_matches(['\\', '/']).to_string());
+    if prefix.is_empty() {
+        return rel_path.to_string();
+    }
+    if rel_path.is_empty() {
+        return prefix;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        format!("{prefix}\\{rel_path}")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        format!("{prefix}/{rel_path}")
+    }
 }
 
 fn trim_oldest_roots(map: &mut HashMap<String, Arc<RootIndex>>) {
@@ -1238,7 +1725,7 @@ fn qwerty_to_hangul(input: &str) -> String {
     out
 }
 
-fn is_skipped_dir(name: &str) -> bool {
+pub(crate) fn is_skipped_dir(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
         ".git"
@@ -1248,6 +1735,15 @@ fn is_skipped_dir(name: &str) -> bool {
             | "dist"
             | "$recycle.bin"
             | "system volume information"
+            | "appdata"
+            | "windows"
+            | "program files"
+            | "program files (x86)"
+            | "programdata"
+            | "$windows.~bt"
+            | ".cache"
+            | "__pycache__"
+            | ".venv"
     )
 }
 
@@ -1319,6 +1815,9 @@ fn build_indexed_item_from_meta(
     let path_str = path.to_string_lossy().to_string();
     let top_card_path = compute_top_card_path(path, root, root_str, is_dir);
     let relative_path = compute_relative_path(path, root, &name);
+    let relative_lower = relative_path.to_lowercase();
+    let display_rel = format_workspace_relative_path(root_str, &relative_path);
+    let display_rel_lower = display_rel.to_lowercase();
     let extension = if is_dir {
         None
     } else {
@@ -1342,6 +1841,9 @@ fn build_indexed_item_from_meta(
         name_lower,
         chosung,
         relative_path,
+        relative_lower,
+        display_rel,
+        display_rel_lower,
         top_card_path,
     })
 }
@@ -1353,6 +1855,7 @@ fn collect_subtree_items(
     top_card: &str,
     out: &mut Vec<(String, IndexedItem)>,
 ) {
+    let root_str = root.to_string_lossy().to_string();
     let mut stack: Vec<(PathBuf, usize)> = vec![(start_dir.to_path_buf(), start_depth + 1)];
     while let Some((dir, depth)) = stack.pop() {
         if out.len() >= MAX_INDEX_ENTRIES {
@@ -1390,6 +1893,9 @@ fn collect_subtree_items(
 
             let path_str = path.to_string_lossy().to_string();
             let rel = compute_relative_path(&path, root, &name);
+            let relative_lower = rel.to_lowercase();
+            let display_rel = format_workspace_relative_path(&root_str, &rel);
+            let display_rel_lower = display_rel.to_lowercase();
             let extension = if is_dir {
                 None
             } else {
@@ -1416,6 +1922,9 @@ fn collect_subtree_items(
                     name_lower,
                     chosung,
                     relative_path: rel,
+                    relative_lower,
+                    display_rel,
+                    display_rel_lower,
                     top_card_path: top_card.to_string(),
                 },
             ));
@@ -1482,6 +1991,9 @@ fn build_root_index(root: &Path) -> Result<RootIndex, String> {
             };
 
             let rel = compute_relative_path(&path, root, &name);
+            let relative_lower = rel.to_lowercase();
+            let display_rel = format_workspace_relative_path(&root_str, &rel);
+            let display_rel_lower = display_rel.to_lowercase();
             let extension = if is_dir {
                 None
             } else {
@@ -1509,6 +2021,9 @@ fn build_root_index(root: &Path) -> Result<RootIndex, String> {
                     name_lower,
                     chosung,
                     relative_path: rel,
+                    relative_lower,
+                    display_rel,
+                    display_rel_lower,
                     top_card_path: card_path.clone(),
                 },
             );

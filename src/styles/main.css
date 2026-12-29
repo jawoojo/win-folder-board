@@ -1901,11 +1901,55 @@ body.is-col-reordering * {
 
 .wfb-search-meta {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   padding: 5px 10px;
   font-size: 11px;
   color: var(--text-faint);
   border-bottom: 1px solid var(--border-faint);
   background: var(--bg-secondary);
+}
+
+.wfb-search-meta-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* [ID 5.4] 검색 드롭다운 상단 '[ ] 현재 폴더만' 직관적 체크박스 */
+.wfb-search-scope-check {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
+.wfb-search-scope-check:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
+}
+
+.wfb-search-scope-check.is-checked {
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.wfb-search-scope-check input[type="checkbox"] {
+  margin: 0;
+  width: 12px;
+  height: 12px;
+  accent-color: var(--text-normal);
+  cursor: pointer;
 }
 
 .wfb-search-table {
@@ -2639,4 +2683,51 @@ body.is-marquee-selecting * {
 .wfb-switch.is-on .wfb-switch-thumb {
   transform: translateX(15px);
   background: var(--bg-primary);
+}
+
+/* [ID 5.4] 설정 모달 - 전체 검색 추가 포함 폴더 칩 목록 */
+.wfb-extra-roots-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: -2px;
+  padding: 2px 2px 6px;
+}
+
+.wfb-extra-root-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-s);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-normal);
+}
+
+.wfb-extra-root-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wfb-extra-root-remove {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 4px;
+}
+
+.wfb-extra-root-remove:hover {
+  background: var(--bg-hover);
+  color: var(--text-normal);
 }

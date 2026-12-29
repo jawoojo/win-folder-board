@@ -26,6 +26,7 @@ import {
   showNativeContextMenu,
   startExternalDrag,
   trashEntries,
+  warmupWorkspaceSearch,
   watchDirectories,
   writeFolderMemo,
 } from "./services/ipc";
@@ -353,9 +354,23 @@ async function hideWindowSafely(): Promise<void> {
   await hideMainWindow();
 }
 
-// [ID 5.4] 보드 내 초고속 검색 컨트롤러 (Rust 인메모리 + 한글 초성 검색)
+// [ID 5.4] 내 작업공간 전체 검색용 추가 루트 수집 (즐겨찾기 + 설정에서 추가한 폴더)
+function collectWorkspaceSearchRoots(): string[] {
+  const out: string[] = [];
+  for (const fav of state.favorites) {
+    if (fav.path) out.push(fav.path);
+  }
+  for (const extra of state.extraSearchRoots) {
+    if (extra) out.push(extra);
+  }
+  return out;
+}
+
+// [ID 5.4] 내 작업공간 전체(기본) · 현재 폴더만('>' / 체크박스) 초고속 검색 컨트롤러
 const searchController = createSearchController({
   getActiveRootPath: () => getActiveTab(state)?.rootPath ?? null,
+  getActiveFolderLabel: () => getActiveTab(state)?.title ?? "",
+  getWorkspaceExtraRoots: () => collectWorkspaceSearchRoots(),
   onExitToBoard: () => {
     const active = getActiveTab(state);
     if (!active) return;
@@ -391,10 +406,49 @@ const searchController = createSearchController({
   },
 });
 
-// [ID 5.4] 검색 결과 위치로 보드 점프 (접힌 카드·중간 하위폴더 자동 펼침 + 포커스 하이라이트)
+// [ID 5.4] 검색 결과 위치로 보드 점프
+// -> 현재 탭 하위면 접힌 카드·하위폴더 자동 펼침 + 포커스, 다른 폴더(전체 검색 결과)면 해당 상위 폴더로 이동 후 포커스
 async function jumpToSearchHit(hit: SearchHit): Promise<void> {
   const active = getActiveTab(state);
   if (!active) return;
+
+  const activeNorm = normalizePathKey(active.rootPath);
+  const hitNorm = normalizePathKey(hit.entry.path);
+  const inCurrentTab =
+    Boolean(activeNorm) && (hitNorm === activeNorm || hitNorm.startsWith(`${activeNorm}/`));
+
+  if (!inCurrentTab) {
+    const parentDir = getParentDir(hit.entry.path);
+    if (!parentDir) {
+      if (hit.entry.isDir) {
+        await navigateTab(active.id, hit.entry.path, hit.entry.name);
+      }
+      return;
+    }
+    await navigateTab(active.id, parentDir);
+    const updatedTab = state.tabs.find((t) => t.id === active.id);
+    if (!updatedTab?.snapshot) return;
+    const isDetail = resolveFolderViewMode(state, updatedTab.rootPath) === "detail";
+    const matchedCard = updatedTab.snapshot.cards.find(
+      (c) => !c.isRootFiles && !c.isMemo && normalizePathKey(c.path) === hitNorm,
+    );
+    if (isDetail) {
+      updatedTab.focusedCardPath = updatedTab.rootPath;
+      updatedTab.focusedItemPath = hit.entry.path;
+    } else if (matchedCard) {
+      updatedTab.focusedCardPath = matchedCard.path;
+      updatedTab.focusedItemPath = null;
+    } else {
+      const rootCard = updatedTab.snapshot.cards.find((c) => c.isRootFiles);
+      updatedTab.focusedCardPath = rootCard?.path ?? updatedTab.rootPath;
+      updatedTab.focusedItemPath = hit.entry.path;
+    }
+    state.inspectedEntry = hit.entry;
+    renderAll();
+    applyFocusDom(boardPanesEl, updatedTab, true);
+    showToast(`위치로 이동: ${hit.entry.name}`);
+    return;
+  }
 
   state.collapsedCards.delete(hit.topCardPath);
   state.collapsedCards.delete(`${ROOT_FILES_STATE_PREFIX}${hit.topCardPath}`);
@@ -605,6 +659,7 @@ function toggleFavoriteFolder(folderPath: string, labelOverride?: string): void 
     scheduleSave(state);
     showToast(`즐겨찾기에서 제거: ${removed.label}`);
     renderAll();
+    void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
     return;
   }
   const label = labelOverride?.trim() || getFolderDisplayName(folderPath);
@@ -618,6 +673,7 @@ function toggleFavoriteFolder(folderPath: string, labelOverride?: string): void 
   showToast(`즐겨찾기 추가: ${label}`);
   renderAll();
   void preloadSnapshotIntoCache(folderPath);
+  void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
 }
 
 // [ID 4.2] 즐겨찾기 '+' 경로 직접 입력·붙여넣기 모달 (따옴표 자동 제거 + 실제 경로 검증)
@@ -681,6 +737,7 @@ function addFavoriteFoldersAt(
   for (const added of toInsert) {
     void preloadSnapshotIntoCache(added.path);
   }
+  void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
 }
 
 // [ID 6.5] 폴더 이동 시 열려 있는 다른 탭·즐겨찾기 경로까지 자동 추적해 경로 깨짐 방지
@@ -1155,6 +1212,9 @@ async function bulkFoldSubfolders(expand: boolean): Promise<void> {
   if (!expand) {
     for (const sub of subdirs) {
       const subNorm = normalizePathKey(sub.path);
+      if (state.autoExpandOneLevelSubfolders) {
+        state.manuallyCollapsedSubfolders.add(subNorm);
+      }
       for (const key of Array.from(state.expandedSubfolders.keys())) {
         const keyNorm = normalizePathKey(key);
         if (keyNorm === subNorm || keyNorm.startsWith(`${subNorm}/`)) {
@@ -1172,6 +1232,7 @@ async function bulkFoldSubfolders(expand: boolean): Promise<void> {
   } else {
     await Promise.all(
       subdirs.map(async (sub) => {
+        state.manuallyCollapsedSubfolders.delete(normalizePathKey(sub.path));
         if (!state.expandedSubfolders.has(sub.path)) {
           try {
             const children = await readFolderChildren(sub.path);
@@ -1780,6 +1841,48 @@ function openSettingsDialog(): void {
       scheduleSave(state);
       showToast(enabled ? "검색 시 한글 IME 자동 전환 켜짐" : "검색 시 한글 IME 자동 전환 꺼짐");
     },
+    onAddExtraSearchRoot: () =>
+      new Promise<boolean>((resolve) => {
+        let resolved = false;
+        openNamePromptModal({
+          title: "전체 검색 포함 폴더 추가",
+          placeholder: "폴더 또는 드라이브 경로 (예: D:\\업무 또는 D:\\)",
+          confirmLabel: "추가",
+          onConfirm: async (raw) => {
+            try {
+              const res = await resolveNavigationPath(raw);
+              const norm = normalizePathKey(res.dirPath);
+              if (state.extraSearchRoots.some((p) => normalizePathKey(p) === norm)) {
+                showToast("이미 전체 검색 포함 폴더에 등록되어 있습니다");
+                resolved = true;
+                resolve(false);
+                return;
+              }
+              state.extraSearchRoots.push(res.dirPath);
+              scheduleSave(state);
+              void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
+              showToast(`전체 검색 폴더 추가: ${res.dirPath}`);
+              resolved = true;
+              resolve(true);
+            } catch (err) {
+              showToast(String(err));
+              resolved = true;
+              resolve(false);
+            }
+          },
+        });
+        // 모달이 취소로 닫히는 경우는 UI 리렌더가 필요 없으므로 false 반환
+        window.setTimeout(() => {
+          if (!resolved) resolve(false);
+        }, 60_000);
+      }),
+    onRemoveExtraSearchRoot: (path) => {
+      const norm = normalizePathKey(path);
+      state.extraSearchRoots = state.extraSearchRoots.filter((p) => normalizePathKey(p) !== norm);
+      scheduleSave(state);
+      void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
+      showToast("전체 검색 추가 폴더에서 제거됨");
+    },
     onToggleTraySuspend: async (enabled) => {
       state.traySuspendEnabled = enabled;
       scheduleSave(state);
@@ -1795,6 +1898,29 @@ function openSettingsDialog(): void {
     onTogglePinnedTabNewTab: (enabled) => {
       state.pinnedTabOpensNewTab = enabled;
       scheduleSave(state);
+    },
+    // [ID 4.1] 1단계 하위 폴더 자동 펼침 토글 -> ON 시 현재 보드 즉시 반영, OFF 시 자동 펼침분만 깔끔히 정리
+    onToggleAutoExpandOneLevelSubfolders: (enabled) => {
+      state.autoExpandOneLevelSubfolders = enabled;
+      scheduleSave(state);
+      const active = getActiveTab(state);
+      if (enabled && active?.snapshot) {
+        void autoExpandBoardCardsFirstLevel(active.snapshot).then((loaded) => {
+          if (loaded) {
+            renderAll();
+            syncDirectoryWatcher();
+          }
+        });
+      } else if (!enabled) {
+        for (const key of Array.from(state.expandedSubfolders.keys())) {
+          if (!state.persistedExpandedSubfolders.has(key)) {
+            state.expandedSubfolders.delete(key);
+          }
+        }
+        renderAll();
+        syncDirectoryWatcher();
+      }
+      showToast(enabled ? "1단계 하위 폴더 자동 펼침 켜짐" : "1단계 하위 폴더 자동 펼침 꺼짐");
     },
     onChangeContextMenuMode: (mode) => {
       state.contextMenuMode = mode;
@@ -2092,8 +2218,8 @@ function renderToolbar(): void {
   const searchInput = document.createElement("input");
   searchInput.type = "text";
   searchInput.className = "wfb-search-input";
-  searchInput.placeholder = "Search... (/)";
-  searchInput.title = "보드 내 초고속 검색 · 한글 초성 지원 (/ 또는 Ctrl+F)";
+  searchInput.placeholder = "전체 검색... (> 현재 폴더)";
+  searchInput.title = "내 작업공간 전체 초고속 검색 · 맨 앞 '>' 또는 체크박스로 현재 폴더만 검색 (/ · Ctrl+F)";
   searchBox.appendChild(searchInput);
   searchController.attachInput(searchInput, searchBox);
   right.appendChild(searchBox);
@@ -2601,6 +2727,7 @@ function renderAll(): void {
       state.favorites = state.favorites.filter((f) => normalizePathKey(f.path) !== norm);
       scheduleSave(state);
       renderAll();
+      void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
     },
     onOpenRecycleBin: () => {
       void openRecycleBin();
@@ -2662,6 +2789,64 @@ async function hydrateExpandedSubfoldersForSnapshot(snapshot: BoardSnapshot): Pr
   return hydrateExpandedSubfoldersForCards(folderCardPaths);
 }
 
+// [ID 4.1] 드라이브 루트(C:\, D:\) 판별 -> 시스템 대량 폴더 자동 펼침 폭주 방지
+function isDriveRootPath(p: string): boolean {
+  const t = p.trim();
+  return /^[a-zA-Z]:[\\/]?$/.test(t) || t === "/";
+}
+
+// [ID 4.1] 주어진 항목 목록의 직계 1단계 하위 폴더만 자동 펼침 (손자 폴더 미펼침 · 사용자가 직접 접은 폴더는 예외 존중)
+async function autoExpandImmediateChildDirs(entries: FsEntry[], maxCount = 40): Promise<boolean> {
+  if (!state.autoExpandOneLevelSubfolders || entries.length === 0) return false;
+  const targets = entries
+    .filter(
+      (e) =>
+        e.isDir &&
+        !state.expandedSubfolders.has(e.path) &&
+        !state.manuallyCollapsedSubfolders.has(normalizePathKey(e.path)),
+    )
+    .slice(0, maxCount);
+  if (targets.length === 0) return false;
+
+  let loadedAny = false;
+  await Promise.all(
+    targets.map(async (dir) => {
+      try {
+        const children = await readFolderChildren(dir.path);
+        // 로딩 도중 사용자가 수동으로 접었거나 옵션을 껐으면 무시
+        if (
+          !state.autoExpandOneLevelSubfolders ||
+          state.manuallyCollapsedSubfolders.has(normalizePathKey(dir.path))
+        ) {
+          return;
+        }
+        state.expandedSubfolders.set(dir.path, children);
+        loadedAny = true;
+      } catch {
+        // 접근 불가 폴더는 조용히 건너뜀
+      }
+    }),
+  );
+  return loadedAny;
+}
+
+// [ID 4.1] 현재 보드의 펼쳐진 폴더 카드들 바로 아래 1단계 하위 폴더 자동 펼침 (상한 40개 · 드라이브 루트 제외)
+async function autoExpandBoardCardsFirstLevel(snapshot: BoardSnapshot): Promise<boolean> {
+  if (!state.autoExpandOneLevelSubfolders) return false;
+  if (isDriveRootPath(snapshot.rootPath)) return false;
+  if (resolveFolderViewMode(state, snapshot.rootPath) !== "board") return false;
+
+  const dirs: FsEntry[] = [];
+  for (const card of snapshot.cards) {
+    if (card.isRootFiles || card.isMemo) continue;
+    if (state.collapsedCards.has(getCardStateKey(card))) continue;
+    for (const item of card.items) {
+      if (item.isDir) dirs.push(item);
+    }
+  }
+  return autoExpandImmediateChildDirs(dirs, 40);
+}
+
 function toggleCardCollapse(cardStateKey: string): void {
   const wasCollapsed = state.collapsedCards.has(cardStateKey);
   if (wasCollapsed) {
@@ -2672,8 +2857,15 @@ function toggleCardCollapse(cardStateKey: string): void {
   scheduleSave(state);
   renderAll();
   if (wasCollapsed && !cardStateKey.startsWith(ROOT_FILES_STATE_PREFIX)) {
-    void hydrateExpandedSubfoldersForCards([cardStateKey]).then((loaded) => {
-      if (loaded) {
+    const active = getActiveTab(state);
+    const card = active?.snapshot?.cards.find(
+      (c) => !c.isRootFiles && !c.isMemo && getCardStateKey(c) === cardStateKey,
+    );
+    void Promise.all([
+      hydrateExpandedSubfoldersForCards([cardStateKey]),
+      card ? autoExpandImmediateChildDirs(card.items, 30) : Promise.resolve(false),
+    ]).then(([hydrated, autoLoaded]) => {
+      if (hydrated || autoLoaded) {
         renderAll();
         syncDirectoryWatcher();
       }
@@ -2956,6 +3148,12 @@ async function navigateTab(
     syncDirectoryWatcher();
     if (tab.id === state.activeTabId) {
       scheduleVisibleCardsPrefetch(rootPath, cached);
+      void autoExpandBoardCardsFirstLevel(cached).then((loaded) => {
+        if (loaded && tabNavSeq.get(tabId) === mySeq) {
+          renderAll();
+          syncDirectoryWatcher();
+        }
+      });
     }
 
     try {
@@ -3034,6 +3232,12 @@ async function navigateTab(
   syncDirectoryWatcher();
   if (tab.id === state.activeTabId && tab.snapshot) {
     scheduleVisibleCardsPrefetch(tab.rootPath, tab.snapshot);
+    void autoExpandBoardCardsFirstLevel(tab.snapshot).then((loaded) => {
+      if (loaded && tabNavSeq.get(tabId) === mySeq) {
+        renderAll();
+        syncDirectoryWatcher();
+      }
+    });
   }
 }
 
@@ -3100,21 +3304,32 @@ function closeTab(tabId: string): void {
 }
 
 async function toggleSubfolder(folderPath: string): Promise<void> {
+  const norm = normalizePathKey(folderPath);
   if (state.expandedSubfolders.has(folderPath)) {
     state.expandedSubfolders.delete(folderPath);
     state.persistedExpandedSubfolders.delete(folderPath);
+    // [ID 4.1] 자동 1단계 펼침 ON 시 사용자가 직접 접은 하위 폴더를 예외로 기억
+    if (state.autoExpandOneLevelSubfolders) {
+      state.manuallyCollapsedSubfolders.add(norm);
+    }
     scheduleSave(state);
     renderAll();
     syncDirectoryWatcher();
     return;
   }
+  state.manuallyCollapsedSubfolders.delete(norm);
+  let children: FsEntry[] = [];
   try {
-    const children = await readFolderChildren(folderPath);
+    children = await readFolderChildren(folderPath);
     state.expandedSubfolders.set(folderPath, children);
   } catch {
     state.expandedSubfolders.set(folderPath, []);
   }
   state.persistedExpandedSubfolders.add(folderPath);
+  // [ID 4.1] 하위 폴더를 펼칠 때 옵션 ON이면 그 바로 아래 1단계 직계 하위 폴더들도 자동 펼침 (손자 폴더 미펼침)
+  if (state.autoExpandOneLevelSubfolders && children.length > 0) {
+    await autoExpandImmediateChildDirs(children, 30);
+  }
   scheduleSave(state);
   renderAll();
   syncDirectoryWatcher();
@@ -3693,6 +3908,11 @@ async function bootstrap(): Promise<void> {
     }, 120);
   });
   ro.observe(boardPanesEl);
+
+  // [ID 5.4] 앱 시작 0.8초 후 내 작업공간 전체(사용자 주요 폴더 + 즐겨찾기 + 추가 검색 폴더) 백그라운드 1회 예열
+  window.setTimeout(() => {
+    void warmupWorkspaceSearch(collectWorkspaceSearchRoots());
+  }, 800);
 
   // [ID 3.3 / 4.2] 앱 시작 1.2초 후 즐겨찾기 1~9번 스냅샷 백그라운드 1회 예열 -> 첫 1~9 진입부터 0ms 전환
   window.setTimeout(() => {

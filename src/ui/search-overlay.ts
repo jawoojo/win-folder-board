@@ -1,5 +1,5 @@
 import { searchInBoard } from "../services/ipc";
-import type { ColumnLayoutItem, SearchColumnKey, SearchHit, SearchSortConfig } from "../types";
+import type { ColumnLayoutItem, SearchColumnKey, SearchHit, SearchScope, SearchSortConfig } from "../types";
 import { formatBytes, formatFullDate } from "./format";
 import { createNativeEntryIcon } from "./native-icons";
 import type { ColumnDef } from "./table-columns";
@@ -7,6 +7,8 @@ import { renderInteractiveColumnHeader } from "./table-columns";
 
 export interface SearchOverlayCallbacks {
   getActiveRootPath: () => string | null;
+  getActiveFolderLabel?: () => string;
+  getWorkspaceExtraRoots: () => string[];
   onOpenHit: (hit: SearchHit) => void;
   onJumpToHit: (hit: SearchHit) => void;
   onExitToBoard?: () => void;
@@ -40,7 +42,27 @@ function extractParentRelPath(hit: SearchHit): string {
   return idx > 0 ? rel.slice(0, idx) : ".";
 }
 
-// [ID 5.4 / 5.6] 보드 내 1~5ms Everything식 1줄 테이블 검색 드롭다운
+// [ID 5.4 / 5.6] 검색어 앞 '>' 접두사 파싱 -> 체크박스 클릭 없이도 즉시 현재 폴더 내 검색 전환
+function parseSearchInput(
+  raw: string,
+  checkboxCurrentOnly: boolean,
+): { effectiveQuery: string; forcedCurrent: boolean; scope: SearchScope } {
+  const leadTrimmed = raw.trimStart();
+  if (leadTrimmed.startsWith(">")) {
+    return {
+      effectiveQuery: leadTrimmed.slice(1).trim(),
+      forcedCurrent: true,
+      scope: "current",
+    };
+  }
+  return {
+    effectiveQuery: raw.trim(),
+    forcedCurrent: false,
+    scope: checkboxCurrentOnly ? "current" : "workspace",
+  };
+}
+
+// [ID 5.4 / 5.6] 내 작업공간 전체(기본) & 현재 폴더만('>' / 체크박스) Everything식 1줄 테이블 검색 드롭다운
 // -> 순서 무관 다중 키워드 + 한글 초성 + 영타 보정 + 컬럼 클릭 정렬·드래그 순서 변경·폭 조절
 export function createSearchController(cb: SearchOverlayCallbacks): SearchController {
   let inputEl: HTMLInputElement | null = null;
@@ -50,11 +72,23 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
   let hits: SearchHit[] = [];
   let selectedIdx = 0;
   let sortConfig: SearchSortConfig | null = null;
+  let currentFolderOnly = false;
+  let lastParsedScope: SearchScope = "workspace";
+  let lastForcedCurrent = false;
+  let lastEffectiveQuery = "";
+  let lastCompletedKey = "";
+  let mouseHoverLocked = false;
+  let lastMouseX = -1;
+  let lastMouseY = -1;
   let querySeq = 0;
   let debounceTimer: number | null = null;
   let lastQuery = "";
 
   const close = () => {
+    // [ID 5.4] 닫힐 때 querySeq를 즉시 올려 진행 중이던 이전 비동기 검색 응답의 재오픈(레이스 버그) 원천 차단
+    ++querySeq;
+    lastCompletedKey = "";
+    mouseHoverLocked = false;
     if (dropdownEl) {
       dropdownEl.remove();
       dropdownEl = null;
@@ -116,14 +150,36 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
   };
 
   const formatMetaText = () => {
+    const scopeLabel =
+      lastParsedScope === "current"
+        ? `현재 폴더(${cb.getActiveFolderLabel?.() || "현재 위치"})`
+        : "작업공간 전체";
+    if (!lastEffectiveQuery && lastForcedCurrent) {
+      return `${scopeLabel} 검색 모드 — 검색어를 입력하세요`;
+    }
     if (hits.length === 0) {
-      return "일치하는 파일이나 폴더가 없습니다 (공백 구분 순서 무관 · 초성 검색 지원)";
+      return `${scopeLabel} · 일치하는 항목 없음 (공백 구분 순서 무관 · 초성 검색)`;
     }
     const countLabel = hits.length >= 100 ? "100건+" : `${hits.length}건`;
     const sortLabel = sortConfig
       ? `${SEARCH_COLUMN_DEFS[sortConfig.key].label} ${sortConfig.dir === "asc" ? "오름차순" : "내림차순"}`
       : "관련도순";
-    return `검색 결과 ${countLabel} (${selectedIdx + 1}/${hits.length}) · ${sortLabel} · Enter 열기 · Ctrl+Enter 점프`;
+    return `${scopeLabel} ${countLabel} (${selectedIdx + 1}/${hits.length}) · ${sortLabel} · Enter 열기 · Ctrl+Enter 위치 이동`;
+  };
+
+  const toggleCurrentFolderScope = () => {
+    if (!inputEl) return;
+    const lead = inputEl.value.trimStart();
+    if (lead.startsWith(">")) {
+      // '>' 접두사로 현재 폴더 강제 중일 때 체크 해제하면 맨 앞 '>'도 함께 제거하고 전체 검색으로 즉시 복귀
+      const stripped = lead.slice(1).trimStart();
+      inputEl.value = stripped;
+      lastQuery = stripped;
+      currentFolderOnly = false;
+    } else {
+      currentFolderOnly = !currentFolderOnly;
+    }
+    void runSearch(inputEl.value);
   };
 
   const renderDropdown = () => {
@@ -138,7 +194,35 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
 
     const meta = document.createElement("div");
     meta.className = "wfb-search-meta";
-    meta.textContent = formatMetaText();
+
+    const metaText = document.createElement("span");
+    metaText.className = "wfb-search-meta-text";
+    metaText.textContent = formatMetaText();
+    meta.appendChild(metaText);
+
+    // [ID 5.4] '[ ] 현재 폴더만' 직관적 체크박스 (기본 OFF=전체 검색 · '>' 입력 시 자동 체크 · 포커스 유지)
+    const scopeLabel = document.createElement("label");
+    scopeLabel.className = `wfb-search-scope-check${lastParsedScope === "current" ? " is-checked" : ""}`;
+    scopeLabel.title = "현재 열려 있는 폴더 내부만 검색 (Alt+C 또는 검색어 맨 앞에 > 입력)";
+    const scopeCheck = document.createElement("input");
+    scopeCheck.type = "checkbox";
+    scopeCheck.tabIndex = -1;
+    scopeCheck.checked = lastParsedScope === "current";
+    scopeLabel.appendChild(scopeCheck);
+    const scopeText = document.createElement("span");
+    scopeText.textContent = "현재 폴더만";
+    scopeLabel.appendChild(scopeText);
+    scopeLabel.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    scopeLabel.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleCurrentFolderScope();
+    });
+    meta.appendChild(scopeLabel);
+
     dropdownEl.appendChild(meta);
 
     const columns = cb.getSearchColumns();
@@ -170,7 +254,10 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
     if (hits.length === 0) {
       const empty = document.createElement("div");
       empty.className = "wfb-search-empty";
-      empty.textContent = "일치하는 항목이 없습니다.";
+      empty.textContent =
+        !lastEffectiveQuery && lastForcedCurrent
+          ? "현재 폴더 내에서 찾을 파일·폴더 이름을 입력하세요."
+          : "일치하는 항목이 없습니다.";
       list.appendChild(empty);
     } else {
       hits.forEach((hit, idx) => {
@@ -217,9 +304,23 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
           }
         }
 
-        row.addEventListener("mouseenter", () => {
-          selectedIdx = idx;
-          updateSelectedClass();
+        // [ID 5.4] 키보드 ↑/↓ 이동 직후 정지한 마우스 커서 위를 행이 스치며 선택을 되돌리는 반동 차단
+        // -> 마우스가 실제로 2px 이상 움직였을 때만 호버 선택 반영
+        row.addEventListener("mousemove", (e) => {
+          const moved =
+            lastMouseX < 0 ||
+            Math.abs(e.clientX - lastMouseX) >= 2 ||
+            Math.abs(e.clientY - lastMouseY) >= 2;
+          if (mouseHoverLocked) {
+            if (!moved) return;
+            mouseHoverLocked = false;
+          }
+          lastMouseX = e.clientX;
+          lastMouseY = e.clientY;
+          if (selectedIdx !== idx) {
+            selectedIdx = idx;
+            updateSelectedClass();
+          }
         });
         row.addEventListener("mousedown", (e) => {
           e.preventDefault();
@@ -250,7 +351,7 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
 
   const updateSelectedClass = () => {
     if (!dropdownEl) return;
-    const metaEl = dropdownEl.querySelector<HTMLElement>(".wfb-search-meta");
+    const metaEl = dropdownEl.querySelector<HTMLElement>(".wfb-search-meta-text");
     if (metaEl) metaEl.textContent = formatMetaText();
     dropdownEl.querySelectorAll<HTMLElement>(".wfb-search-item").forEach((el, idx) => {
       const sel = idx === selectedIdx;
@@ -261,6 +362,10 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
 
   const clearAndClose = () => {
     lastQuery = "";
+    currentFolderOnly = false;
+    lastParsedScope = "workspace";
+    lastForcedCurrent = false;
+    lastEffectiveQuery = "";
     if (inputEl) {
       inputEl.value = "";
       inputEl.blur();
@@ -269,18 +374,50 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
   };
 
   const runSearch = async (query: string) => {
-    const trimmed = query.trim();
-    if (!trimmed) {
-      close();
+    const parsed = parseSearchInput(query, currentFolderOnly);
+    lastParsedScope = parsed.scope;
+    lastForcedCurrent = parsed.forcedCurrent;
+    lastEffectiveQuery = parsed.effectiveQuery;
+
+    if (!parsed.effectiveQuery) {
+      ++querySeq;
+      lastCompletedKey = "";
+      if (parsed.forcedCurrent) {
+        // '>'만 입력한 경우에도 현재 폴더 검색 모드 진입을 즉시 시각적으로 피드백
+        rawHits = [];
+        hits = [];
+        selectedIdx = 0;
+        renderDropdown();
+      } else {
+        close();
+      }
       return;
     }
     const rootPath = cb.getActiveRootPath();
     if (!rootPath) return;
 
+    // [ID 5.4] 한글 IME 조합 확정 직후 동일 검색어로 재발생하는 중복 input 무시 -> ↓ 이동 후 1번으로 되돌아오는 반동 차단
+    const requestKey = `${rootPath}::${parsed.scope}::${parsed.effectiveQuery}`;
+    if (requestKey === lastCompletedKey && dropdownEl !== null) {
+      return;
+    }
+
     const mySeq = ++querySeq;
     try {
-      const res = await searchInBoard(rootPath, trimmed, cb.isKoreanMode?.() ?? true);
+      const res = await searchInBoard(
+        rootPath,
+        parsed.effectiveQuery,
+        cb.isKoreanMode?.() ?? true,
+        parsed.scope,
+        parsed.scope === "workspace" ? cb.getWorkspaceExtraRoots() : [],
+      );
       if (mySeq !== querySeq) return;
+      if (inputEl && !parseSearchInput(inputEl.value, currentFolderOnly).effectiveQuery) {
+        close();
+        return;
+      }
+      lastCompletedKey = requestKey;
+      mouseHoverLocked = true;
       rawHits = res;
       applySort();
       selectedIdx = 0;
@@ -299,7 +436,17 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
 
     el.addEventListener("input", () => {
       lastQuery = el.value;
-      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      // [ID 5.4] 검색어를 모두 지우면 35ms 디바운스 없이 0ms 즉시 드롭다운 닫기 + 진행 중 검색 취소
+      if (!el.value.trim()) {
+        lastEffectiveQuery = "";
+        lastForcedCurrent = false;
+        close();
+        return;
+      }
       debounceTimer = window.setTimeout(() => {
         debounceTimer = null;
         void runSearch(el.value);
@@ -316,7 +463,15 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
     el.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
 
-      const hasActiveHits = hits.length > 0 && el.value.trim().length > 0;
+      // [ID 5.4] Alt+C -> 검색창 포커스 유지한 채 '현재 폴더만' 체크박스 즉시 토글
+      if (!e.ctrlKey && !e.metaKey && e.altKey && !e.shiftKey && e.code === "KeyC") {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleCurrentFolderScope();
+        return;
+      }
+
+      const hasActiveHits = hits.length > 0 && lastEffectiveQuery.length > 0;
 
       if (e.code === "Escape") {
         e.preventDefault();
@@ -328,6 +483,7 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
           const hasQuery = el.value.length > 0 || lastQuery.length > 0;
           if (hasQuery || dropdownEl !== null) {
             lastQuery = "";
+            currentFolderOnly = false;
             el.value = "";
             if (debounceTimer !== null) {
               window.clearTimeout(debounceTimer);
@@ -349,6 +505,7 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
       if (e.code === "ArrowDown") {
         e.preventDefault();
         if (hasActiveHits) {
+          mouseHoverLocked = true;
           selectedIdx = (selectedIdx + 1) % hits.length;
           updateSelectedClass();
         } else {
@@ -376,6 +533,7 @@ export function createSearchController(cb: SearchOverlayCallbacks): SearchContro
       if (e.code === "ArrowUp") {
         if (hasActiveHits) {
           e.preventDefault();
+          mouseHoverLocked = true;
           selectedIdx = (selectedIdx - 1 + hits.length) % hits.length;
           updateSelectedClass();
         }

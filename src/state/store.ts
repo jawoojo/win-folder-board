@@ -175,6 +175,8 @@ export interface AppState {
   sidebarOpen: boolean;
   // [ID 4.5] 고정 탭에서 1단계 폴더 진입 시 자동으로 새 탭 생성 옵션
   pinnedTabOpensNewTab: boolean;
+  // [ID 4.1] 폴더 진입 · 카드 펼침 · 하위 폴더 펼침 시 바로 아래 1단계 직계 하위 폴더 자동 펼침 (기본 ON)
+  autoExpandOneLevelSubfolders: boolean;
   // [ID 1.2 / 1.3] 글로벌 호출 단축키 (빈 문자열=사용 안 함) 및 트레이 숨김 시 WebView2 초절전 옵션(기본 OFF)
   globalHotkey: string;
   traySuspendEnabled: boolean;
@@ -185,6 +187,8 @@ export interface AppState {
   // [ID 5.5] 언어·입력 모드 (auto=OS 추종, ko=한국어, en=English) 및 한국어 모드 검색창 한글 IME 자동 전환
   language: AppLanguage;
   autoKoreanImeOnSearch: boolean;
+  // [ID 5.4] 작업공간 전체 검색에 추가 포함할 사용자 지정 폴더·드라이브 경로 목록 (예: D:\업무)
+  extraSearchRoots: string[];
   // [ID 6.3] 우클릭 기본 메뉴 모드 ("hybrid"=0ms 전용 메뉴 / "native"=Windows 원본 셸 메뉴)
   contextMenuMode: ContextMenuMode;
   // [ID 4.6] Flow 카드 내 5글자 압축 날짜 표시 토글
@@ -231,6 +235,8 @@ export interface AppState {
   expandedSubfolders: Map<string, FsEntry[]>;
   // [ID 7.1] 영속 저장용 펼쳐진 하위 폴더 경로 집합 -> 미진입 탭 경로를 보존하면서 진입 시 지연 복원
   persistedExpandedSubfolders: Set<string>;
+  // [ID 4.1] 자동 1단계 펼침 ON 시 사용자가 직접 접어둔 예외 하위 폴더 경로 집합 (정규화 키)
+  manuallyCollapsedSubfolders: Set<string>;
   // [ID 4.1] 접힌 카드 경로 집합
   collapsedCards: Set<string>;
   // [ID 4.1.3] Flow 가상 윈도우 스크롤 오프셋 (`tabId::cardPath` -> 시작 행 인덱스)
@@ -274,12 +280,14 @@ export function createInitialState(): AppState {
     activeTabId: null,
     sidebarOpen: true,
     pinnedTabOpensNewTab: true,
+    autoExpandOneLevelSubfolders: true,
     globalHotkey: DEFAULT_GLOBAL_HOTKEY,
     traySuspendEnabled: false,
     autoFocusSearchOnSummon: true,
     escToHideWindow: true,
     language: "auto",
     autoKoreanImeOnSearch: true,
+    extraSearchRoots: [],
     contextMenuMode: "hybrid",
     showCompactDate: false,
     theme: "system",
@@ -307,6 +315,7 @@ export function createInitialState(): AppState {
     inspectedEntry: null,
     expandedSubfolders: new Map(),
     persistedExpandedSubfolders: new Set(),
+    manuallyCollapsedSubfolders: new Set(),
     collapsedCards: new Set(),
     cardWindowOffsets: new Map(),
     selectedPaths: new Set(),
