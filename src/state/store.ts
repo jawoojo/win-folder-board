@@ -300,7 +300,8 @@ export function createInitialState(): AppState {
     detailColumns: createDefaultColumns(DEFAULT_DETAIL_COLUMNS),
     searchColumns: createDefaultColumns(DEFAULT_SEARCH_COLUMNS),
     columnWidth: DEFAULT_COLUMN_WIDTH,
-    flowSplitMode: true,
+    // [ID 4.1.1] 고정 열 너비 기본값 -> 창 가로 리사이즈 시 카드 너비가 일정하게 유지되고 보이는 열 개수만 자연 증감
+    flowSplitMode: false,
     flowCols: DEFAULT_FLOW_COLS,
     folderOrder: new Map(),
     cardSizes: new Map(),

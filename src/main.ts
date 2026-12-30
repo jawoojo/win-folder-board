@@ -4247,7 +4247,19 @@ async function bootstrap(): Promise<void> {
   }
 
   let resizeTimer: number | null = null;
+  let lastBoardW = boardPanesEl.clientWidth;
+  let lastBoardH = boardPanesEl.clientHeight;
   const ro = new ResizeObserver(() => {
+    const nextW = boardPanesEl.clientWidth;
+    const nextH = boardPanesEl.clientHeight;
+    const heightChanged = nextH !== lastBoardH;
+    const widthChanged = nextW !== lastBoardW;
+    lastBoardW = nextW;
+    lastBoardH = nextH;
+    // [ID 4.1.1] 고정 열 너비 모드에서는 가로 크기만 바뀔 때 보드 전체 리렌더를 생략 -> 창 리사이즈 무깜빡임 60fps
+    if (!heightChanged && (!state.flowSplitMode || !widthChanged)) {
+      return;
+    }
     if (resizeTimer !== null) window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(() => {
       resizeTimer = null;

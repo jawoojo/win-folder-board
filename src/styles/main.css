@@ -9,6 +9,8 @@
   --bg-hover: rgba(24, 24, 27, 0.055);
   --bg-active: rgba(24, 24, 27, 0.08);
   --bg-focused-row: rgba(24, 24, 27, 0.075);
+  --bg-focused-header: rgba(24, 24, 27, 0.10);
+  --bg-parent-focused: rgba(24, 24, 27, 0.05);
 
   --border-subtle: rgba(24, 24, 27, 0.08);
   --border-card-rest: rgba(24, 24, 27, 0.10);
@@ -56,6 +58,8 @@
   --bg-hover: rgba(255, 255, 255, 0.065);
   --bg-active: rgba(255, 255, 255, 0.10);
   --bg-focused-row: rgba(255, 255, 255, 0.09);
+  --bg-focused-header: rgba(255, 255, 255, 0.11);
+  --bg-parent-focused: rgba(255, 255, 255, 0.055);
 
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-card-rest: rgba(255, 255, 255, 0.10);
@@ -737,15 +741,13 @@ body.is-row-resizing {
   background: transparent;
 }
 
-/* 토글 꺼짐(미니멀 모드): 포커스된 카드에만 은은한 배경·테두리 표시 */
+/* 토글 꺼짐(미니멀 모드): 포커스된 카드에 테두리 강조 없이 은은한 배경 음영만 표시 */
 .wfb-card:not(.is-root-card).is-focused,
 .wfb-card.is-root-card.is-root-moved.is-focused {
   background: var(--bg-card-subtle);
-  border-color: var(--border-card-rest);
 }
 
-/* [ID 4.1.6] 카드 상시 테두리·배경 토글 켜짐(obsidian-plugin-styles.css [ID 6.7.35] 계승) */
-/* -> 비선택 카드도 은은한 배경·테두리 유지, 포커스 카드는 한 단계 더 선명하게 강조 */
+/* [ID 4.1.6] 카드 상시 테두리·배경 토글 켜짐 -> 포커스 시 테두리는 그대로 유지하고 배경 음영만 강조 */
 .wfb-shell.has-card-borders .wfb-card:not(.is-root-card),
 .wfb-shell.has-card-borders .wfb-card.is-root-card.is-root-moved {
   background: var(--bg-card-subtle);
@@ -755,7 +757,6 @@ body.is-row-resizing {
 .wfb-shell.has-card-borders .wfb-card:not(.is-root-card).is-focused,
 .wfb-shell.has-card-borders .wfb-card.is-root-card.is-root-moved.is-focused {
   background: var(--bg-card-focus);
-  border-color: var(--border-focus-card);
 }
 
 /* [ID 6.1.1] 직속 파일 카드 C안 하이브리드: 0번 위치 호버 드래그 손잡이 + 이동 시 은은한 미니 헤더 */
@@ -868,9 +869,58 @@ body.is-row-resizing {
   background: var(--bg-hover);
 }
 
+/* [ID 4.1] 카드 헤더 포커스 -> 카드 외곽 테두리와 이중 선 충돌 방지를 위해 테두리 제거 + 10% 중립 음영만 유지 */
 .wfb-card-header.is-focused {
-  background: var(--bg-focused-row);
-  box-shadow: inset 0 0 0 1px var(--border-focus-row);
+  background: var(--bg-focused-header);
+}
+
+/* [ID 4.1] 직속 부모 하위 폴더 5% 중립 음영 (테두리 없음) -> 부모 제목~마지막 자식까지 하나의 매끈한 직사각형 덩어리로 통합 */
+.wfb-row.is-parent-focused:not(.is-focused):not(.is-selected) {
+  background: var(--bg-parent-focused);
+}
+
+.wfb-row.is-parent-focused.is-parent-scope-start:not(.is-focused):not(.is-selected) {
+  border-radius: var(--radius-s) var(--radius-s) 0 0;
+}
+
+.wfb-row.is-parent-scope {
+  position: relative;
+}
+
+.wfb-row.is-parent-scope > :not(.wfb-row-guides) {
+  position: relative;
+  z-index: 1;
+}
+
+/* [ID 4.1] ::before 가상 배경을 부모 왼쪽선까지 확장 -> 선택 테두리는 세로선 오른쪽 유지 + 부모~자식은 1개의 둥근 사각형 덩어리 */
+.wfb-row.is-parent-scope::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(-1 * var(--parent-scope-inset, 0px));
+  right: 0;
+  background: var(--bg-parent-focused);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.wfb-row.is-parent-scope-end::before {
+  border-radius: 0 0 var(--radius-s) var(--radius-s);
+}
+
+/* 포커스·호버·다중선택 행 본체와 배경이 이중 중첩되지 않도록 왼쪽 들여쓰기 여백 구간만 5%로 연속 연결 */
+.wfb-row.is-parent-scope.is-focused::before,
+.wfb-row.is-parent-scope.is-selected::before,
+.wfb-row.is-parent-scope:hover::before {
+  right: auto;
+  width: var(--parent-scope-inset, 0px);
+}
+
+.wfb-row.is-parent-scope-end.is-focused::before,
+.wfb-row.is-parent-scope-end.is-selected::before,
+.wfb-row.is-parent-scope-end:hover::before {
+  border-radius: 0 0 0 var(--radius-s);
 }
 
 .wfb-chevron {
@@ -1416,6 +1466,7 @@ body.is-col-reordering * {
   top: 0;
   bottom: 0;
   left: 13px;
+  z-index: 1;
   pointer-events: none;
   opacity: 0;
   transition: opacity 140ms ease;
@@ -2094,8 +2145,7 @@ body.is-col-reordering * {
 }
 
 .wfb-card-header.is-selected.is-focused {
-  background: rgba(75, 123, 184, 0.19);
-  box-shadow: inset 0 0 0 1px var(--border-focus-row);
+  background: rgba(75, 123, 184, 0.22);
 }
 
 .wfb-card.is-selected {

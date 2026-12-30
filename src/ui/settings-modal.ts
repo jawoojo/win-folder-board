@@ -489,7 +489,7 @@ function rerenderModalBody(): void {
   sec3.appendChild(
     createSettingRow(
       "Flow 열 N분할 스냅 모드",
-      "창 크기에 맞춰 열 폭을 N등분으로 자동 맞춤합니다. 끄면 픽셀 단위로 자유 조절합니다.",
+      "끄면(기본) 창 크기를 바꿔도 카드 가로 폭이 고정되어 안정적입니다. 켜면 창 너비에 맞춰 열 폭을 N등분으로 자동 맞춤합니다.",
       createToggleSwitch(state.flowSplitMode, (next) => {
         cb.onToggleFlowSplitMode(next);
         rerenderModalBody();

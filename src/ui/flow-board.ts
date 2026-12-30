@@ -1554,6 +1554,10 @@ function populateCardBody(
   bodyEl.textContent = "";
 
   const visibleRows = Number.isFinite(limit) ? flatRows.slice(offset, offset + limit) : flatRows;
+  const focusedParentPath =
+    tab.focusedCardPath === cardPath && tab.focusedItemPath !== null
+      ? (flatRows.find((r) => r.entry.path === tab.focusedItemPath)?.parentPath ?? null)
+      : null;
 
   if (visibleRows.length === 0) {
     const emptyRow = document.createElement("div");
@@ -1561,8 +1565,40 @@ function populateCardBody(
     emptyRow.textContent = "비어 있음";
     bodyEl.appendChild(emptyRow);
   } else {
+    let parentRowEl: HTMLElement | null = null;
+    const scopeRowEls: HTMLElement[] = [];
+    const hasSubfolderParentScope = Boolean(focusedParentPath && focusedParentPath !== cardPath);
     for (const item of visibleRows) {
-      bodyEl.appendChild(createEntryRow(item, flatRows, cardPath, tab, state, cb));
+      const rowEl = createEntryRow(item, flatRows, cardPath, focusedParentPath, tab, state, cb);
+      bodyEl.appendChild(rowEl);
+      if (hasSubfolderParentScope && focusedParentPath) {
+        if (item.entry.path === focusedParentPath) {
+          parentRowEl = rowEl;
+        } else if (
+          item.entry.path.startsWith(`${focusedParentPath}/`) ||
+          item.entry.path.startsWith(`${focusedParentPath}\\`)
+        ) {
+          scopeRowEls.push(rowEl);
+        }
+      }
+    }
+    // [ID 4.1] 직속 부모 제목 줄과 소속 자식 행을 왼쪽 끝선이 일치하는 하나의 둥근 직사각형 덩어리로 마킹
+    if (scopeRowEls.length > 0) {
+      const parentDepth = Number(parentRowEl?.dataset.depth ?? "0");
+      const parentMargin = parentRowEl && parentDepth > 0 ? parentDepth * 14 + 2 : 0;
+      if (parentRowEl) {
+        parentRowEl.classList.add("is-parent-scope-start");
+      }
+      for (let i = 0; i < scopeRowEls.length; i++) {
+        const r = scopeRowEls[i];
+        const rowDepth = Number(r.dataset.depth ?? "0");
+        const rowMargin = rowDepth > 0 ? rowDepth * 14 + 2 : 0;
+        r.style.setProperty("--parent-scope-inset", `${Math.max(0, rowMargin - parentMargin)}px`);
+        r.classList.add("is-parent-scope");
+        if (i === scopeRowEls.length - 1) {
+          r.classList.add("is-parent-scope-end");
+        }
+      }
     }
   }
 
@@ -1784,6 +1820,7 @@ function createEntryRow(
   flatRow: FlatCardRow,
   allCardRows: FlatCardRow[],
   cardPath: string,
+  focusedParentPath: string | null,
   tab: TabState,
   state: AppState,
   cb: FlowBoardCallbacks,
@@ -1791,6 +1828,7 @@ function createEntryRow(
   const { entry, depth, parentPath } = flatRow;
   const row = document.createElement("div");
   const isItemFocused = tab.focusedCardPath === cardPath && tab.focusedItemPath === entry.path;
+  const isParentFocused = Boolean(focusedParentPath && entry.isDir && entry.path === focusedParentPath);
   const isSelected = state.selectedPaths.has(entry.path);
   const isCut = state.clipboard?.mode === "cut" && state.clipboard.paths.includes(entry.path);
   const isExpanded = entry.isDir && state.expandedSubfolders.has(entry.path);
@@ -1807,6 +1845,7 @@ function createEntryRow(
 
   row.className =
     `wfb-row${entry.isDir ? " is-dir" : ""}${isItemFocused ? " is-focused" : ""}` +
+    `${isParentFocused ? " is-parent-focused" : ""}` +
     `${isSelected ? " is-selected" : ""}${isCut ? " is-cut" : ""}` +
     `${pinned ? " is-pinned" : ""}${depth > 0 ? " has-tree-guides" : ""}` +
     `${isCarryRow ? " is-carry-target" : ""}`;
@@ -1816,13 +1855,22 @@ function createEntryRow(
   row.dataset.itemName = entry.name;
   row.dataset.isDir = entry.isDir ? "1" : "0";
   row.dataset.depth = String(depth);
-  row.style.paddingLeft = `${8 + depth * 14}px`;
+  // [ID 4.1.4] 하위 폴더 내부 항목은 세로 계층선 오른쪽(marginLeft)부터 행 박스를 시작해 선택 테두리·음영이 계층선을 가리지 않게 정렬
+  if (depth > 0) {
+    const rowMarginLeft = depth * 14 + 2;
+    row.style.marginLeft = `${rowMarginLeft}px`;
+    row.style.paddingLeft = "6px";
+  } else {
+    row.style.paddingLeft = "8px";
+  }
   row.title = entry.name;
 
   // [ID 4.1.4] 2단계 이상 하위 폴더 세로 계층선 -> 개별 border-left 1px 선으로 Windows 비정수 DPI 유령선·두께 편차 차단
   if (depth > 0) {
+    const rowMarginLeft = depth * 14 + 2;
     const guides = document.createElement("span");
     guides.className = "wfb-row-guides";
+    guides.style.left = `${13 - rowMarginLeft}px`;
     guides.setAttribute("aria-hidden", "true");
     for (let i = 0; i < depth; i++) {
       const line = document.createElement("span");

@@ -87,14 +87,54 @@ function getCardTargets(cardEl: HTMLElement): FocusTarget[] {
   return targets;
 }
 
-// [ID 5.3] O(1) DOM 포커스 타겟 갱신 -> 방향키 이동 시 보드 전체 재렌더링 없이 포커스 클래스만 교체
+const PARENT_SCOPE_CLASSES = [
+  "is-parent-scope",
+  "is-parent-scope-start",
+  "is-parent-scope-end",
+];
+
+function isPathInsideDir(itemPath: string, dirPath: string): boolean {
+  return itemPath.startsWith(`${dirPath}/`) || itemPath.startsWith(`${dirPath}\\`);
+}
+
+function rowIndentMarginPx(depth: number): number {
+  return depth > 0 ? depth * 14 + 2 : 0;
+}
+
+// [ID 4.1] 직속 부모 제목 줄과 소속 자식 행 전체를 왼쪽 끝선이 일치하는 하나의 둥근 직사각형 덩어리로 마킹
+function applyUnifiedParentScopeBlock(parentRowEl: HTMLElement | null, childRows: HTMLElement[]): void {
+  if (childRows.length === 0) return;
+  const parentDepth = Number(parentRowEl?.dataset.depth ?? "0");
+  const parentMargin = parentRowEl ? rowIndentMarginPx(parentDepth) : 0;
+  if (parentRowEl) {
+    parentRowEl.classList.add("is-parent-scope-start");
+  }
+  for (let i = 0; i < childRows.length; i++) {
+    const r = childRows[i];
+    const rowDepth = Number(r.dataset.depth ?? "0");
+    const inset = Math.max(0, rowIndentMarginPx(rowDepth) - parentMargin);
+    r.style.setProperty("--parent-scope-inset", `${inset}px`);
+    r.classList.add("is-parent-scope");
+    if (i === childRows.length - 1) {
+      r.classList.add("is-parent-scope-end");
+    }
+  }
+}
+
+// [ID 5.3] O(1) DOM 포커스 타겟 갱신 -> 방향키 이동 시 보드 전체 재렌더링 없이 포커스·직속 부모 영역 음영 클래스만 교체
 export function applyFocusDom(boardPanesEl: HTMLElement, tab: TabState, shouldScrollIntoView = true): void {
   const pane = getActivePaneEl(boardPanesEl, tab.id);
   if (!pane) return;
 
   pane
-    .querySelectorAll<HTMLElement>(".wfb-card.is-focused, .wfb-card-header.is-focused, .wfb-row.is-focused")
-    .forEach((el) => el.classList.remove("is-focused"));
+    .querySelectorAll<HTMLElement>(
+      ".wfb-card.is-focused, .wfb-card-header.is-focused, .wfb-row.is-focused, " +
+        ".wfb-card-header.is-parent-focused, .wfb-row.is-parent-focused, .wfb-row.is-parent-scope",
+    )
+    .forEach((el) => {
+      el.classList.remove("is-focused", "is-parent-focused", ...PARENT_SCOPE_CLASSES);
+      el.style.removeProperty("--parent-scope-inset");
+    });
 
   if (!tab.focusedCardPath) return;
 
@@ -115,6 +155,25 @@ export function applyFocusDom(boardPanesEl: HTMLElement, tab: TabState, shouldSc
 
   if (focusEl) {
     focusEl.classList.add("is-focused");
+
+    // [ID 4.1] 직속 부모 하위 폴더(depth >= 1) 5% 중립 음영 O(1) 반영 -> depth 0은 카드 자체 음영으로 구분되므로 헤더 음영 생략
+    if (tab.focusedItemPath !== null) {
+      const parentPath = focusEl.dataset.parentPath ?? "";
+      if (parentPath && parentPath !== tab.focusedCardPath) {
+        const parentRowEl = cardEl.querySelector<HTMLElement>(
+          `.wfb-row[data-item-path="${CSS.escape(parentPath)}"]`,
+        );
+        parentRowEl?.classList.add("is-parent-focused");
+        const scopeRows = Array.from(cardEl.querySelectorAll<HTMLElement>(".wfb-row[data-item-path]")).filter(
+          (r) => {
+            const p = r.dataset.itemPath ?? "";
+            return p.length > 0 && isPathInsideDir(p, parentPath);
+          },
+        );
+        applyUnifiedParentScopeBlock(parentRowEl, scopeRows);
+      }
+    }
+
     if (shouldScrollIntoView) {
       focusEl.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
